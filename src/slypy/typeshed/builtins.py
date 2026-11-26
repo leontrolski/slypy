@@ -1,13 +1,19 @@
-# TODO: once everything is working, fill this in
+# FUTURE: once everything is working, fill this in
+import builtins
 from slypy.typeshed import typing
 
 
-class bool:
+class bool(int):
     pass
 
 
 class object:
-    pass
+    def __init__(self) -> None: ...
+    def __eq__(self, value: object, /) -> bool: ...  # type: ignore
+    def __ne__(self, value: object, /) -> bool: ...  # type: ignore
+    def __hash__(self) -> int: ...  # type: ignore
+    def __repr__(self) -> str: ...  # type: ignore
+    def __str__(self) -> str: ...  # type: ignore
 
 
 class int:
@@ -19,8 +25,25 @@ class str:
     def __eq__(self, other: str) -> bool: ...  # type: ignore
 
 
+class NoneType: ...
+
+
 class list[T]:
+    def append(self, object: T, /) -> NoneType: ...  # type: ignore
+    # __force_invariant: T
     def __iter__(self) -> typing.Iterator[T]: ...  # type: ignore
+
+
+class set[T]: ...
+
+
+# What every `m.Tuple` has the methods of, which is one of any length. `concrete` says more of one of known length
+class tuple[T]:
+    def __init__(self: builtins.tuple[T, ...], iterable: typing.Iterable[T] = ..., /) -> None: ...  # type: ignore
+    # `concrete` will override this
+    def __len__(self: builtins.tuple[T, ...]) -> int: ...  # type: ignore
+    def __getitem__(self: builtins.tuple[T, ...], key: int, /) -> T: ...  # type: ignore
+    def __iter__(self: builtins.tuple[T, ...]) -> typing.Iterator[T]: ...  # type: ignore
 
 
 # __name__

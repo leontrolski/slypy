@@ -1,14 +1,10 @@
-from typing import Literal, Callable, Protocol, cast
-from slypy import check, converters, metatypes as m
+from __future__ import annotations
+from typing import Callable, Protocol, cast
+from slypy import metatypes as m
 
 import pytest
 from slypy.typeshed import builtins
-
-
-class A: ...
-
-
-class B: ...
+from tests import helpers
 
 
 Callable1 = Callable[[int], int]
@@ -63,10 +59,32 @@ class CallableTwoArgs(Protocol):
     def __call__(self, x: int, y: int) -> int: ...
 
 
+class Callable2ba(Protocol):
+    def __call__(self, b: int, a: int) -> int: ...
+
+
+class CallableKwOnly(Protocol):
+    def __call__(self, *, a: int) -> int: ...
+
+
+class CallablePosOnly(Protocol):
+    def __call__(self, x: int, /) -> int: ...
+
+
+class CallablePosOrKw(Protocol):
+    def __call__(self, x: int) -> int: ...
+
+
+class CallableKwOnlyOpt(Protocol):
+    def __call__(self, *, a: int = 1) -> int: ...
+
+
+class CallableEmpty(Protocol):
+    def __call__(self) -> int: ...
+
+
 # Check everything aligns with mypy, TBH, I'm not totally confident mypy is correct
 # result: b = cast(a, None)
-_true: int | str = cast(int, None)
-_false: int = cast(int | str, None)  # type: ignore[assignment]
 _true_1: Callable2Name = cast(Callable2, None)
 _true_2: Callable2 = cast(Callable2Name, None)
 _false_3: Callable2ab = cast(Callable2bc, None)  # type: ignore[assignment]
@@ -85,23 +103,21 @@ _true_15: CallableRequired = cast(CallableOptional, None)
 _false_16: CallableTwoArgs = cast(CallableArgs, None)  # type: ignore[assignment]
 _false_17: CallableArgs = cast(CallableTwoArgs, None)  # type: ignore[assignment]
 _true_18: Callable2Name = cast(CallableArgs, None)
+_false_19: Callable2ab = cast(Callable2ba, None)  # type: ignore[assignment]
+_false_20: Callable2ba = cast(Callable2ab, None)  # type: ignore[assignment]
+_true_21: CallableKwOnly = cast(CallableKwargs, None)
+_false_22: CallableKwargs = cast(CallableKwOnly, None)  # type: ignore[assignment]
+_false_23: CallablePosOrKw = cast(CallablePosOnly, None)  # type: ignore[assignment]
+_true_24: CallablePosOnly = cast(CallablePosOrKw, None)
+_true_25: CallableEmpty = cast(CallableKwOnlyOpt, None)
+_false_26: CallableKwOnlyOpt = cast(CallableEmpty, None)  # type: ignore[assignment]
+_false_37: Callable2 = cast(Callable1, None)  # type: ignore[assignment]
+_false_38: Callable1 = cast(Callable2, None)  # type: ignore[assignment]
 
 
 @pytest.mark.parametrize(
     "a, b, expected",
     [
-        (A, A, True),
-        (A, B, False),
-        (Literal[1], int, True),
-        (Literal[1], Literal[1], True),
-        (Literal[1], Literal[1, 2], True),
-        (Literal[1, 2], Literal[1, 2], True),
-        (Literal[1, 2], Literal[1, 2, 4], True),
-        (Literal[1, 2, 4], Literal[1, 2], False),
-        (Literal[1, 2], Literal[1], False),
-        (int, Literal[1], False),
-        (int, int | str, True),
-        (int | str, int, False),
         (Callable1, Callable2, False),
         (Callable2, Callable1, False),
         (Callable2, Callable2Name, True),
@@ -123,60 +139,70 @@ _true_18: Callable2Name = cast(CallableArgs, None)
         (CallableArgs, CallableTwoArgs, False),
         (CallableTwoArgs, CallableArgs, False),
         (CallableArgs, Callable2Name, True),
+        (Callable2ba, Callable2ab, False),
+        (Callable2ab, Callable2ba, False),
+        (CallableKwargs, CallableKwOnly, True),
+        (CallableKwOnly, CallableKwargs, False),
+        (CallablePosOnly, CallablePosOrKw, False),
+        (CallablePosOrKw, CallablePosOnly, True),
+        (CallableKwOnlyOpt, CallableEmpty, True),
+        (CallableEmpty, CallableKwOnlyOpt, False),
     ],
+    ids=helpers.id_repr,
 )
-def test_issubtype_e2e(a: m.MetaType, b: m.MetaType, expected: bool) -> None:
-    r = m.Registry()
-    s = converters.Scope()
-    converters.convert_and_add(r, s, builtins.int)
-    converters.convert_and_add(r, s, builtins.str)
-    a_meta = converters.convert_and_add(r, s, a)
-    b_meta = converters.convert_and_add(r, s, b)
-    actual = check.issubtype(r, a_meta, b_meta)
+def test_issubtype_callables_e2e(a: m.MetaType, b: m.MetaType, expected: bool) -> None:
+    r, s = helpers.registry(builtins.int, builtins.str)
+    actual = helpers.issubtype(r, s, a, b)
     assert (actual is None) == expected
 
 
-class X: ...
+class CallableToNone(Protocol):
+    def __call__(self) -> None: ...
 
 
-class Y(int, X): ...
+def to_none() -> None:
+    return None
 
 
-class Z(Y): ...
+def none_to_int(x: None) -> int:
+    return 1
+
+
+# result: b = a
+# `None` is `NoneType`, however the annotation gets to us
+_none_1: Callable[[], None] = to_none
+_none_2: CallableToNone = to_none
+_none_3: Callable[[], int | None] = to_none
+_none_4: Callable[[], int] = to_none  # type: ignore[assignment]
+_none_5: Callable[[], type[None]] = to_none  # type: ignore[assignment]
+_none_6: Callable[[None], int] = none_to_int
+_none_7: Callable[[int], int] = none_to_int  # type: ignore[assignment]
+_none_8: Callable[[], None] = cast(CallableToInt, None)  # type: ignore[assignment]
+_none_9: CallableToNone = cast(Callable[[], None], None)
+_none_10: tuple[None] = cast(tuple[None], None)
+_none_11: tuple[int | None] = cast(tuple[None], None)
+_none_12: tuple[int] = cast(tuple[None], None)  # type: ignore[assignment]
 
 
 @pytest.mark.parametrize(
     "a, b, expected",
     [
-        (X, Y, False),
-        (Y, X, True),
-        (X, Z, False),
-        (Z, X, True),
+        (to_none, Callable[[], None], True),
+        (to_none, CallableToNone, True),
+        (to_none, Callable[[], int | None], True),
+        (to_none, Callable[[], int], False),
+        (to_none, Callable[[], type[None]], False),
+        (none_to_int, Callable[[None], int], True),
+        (none_to_int, Callable[[int], int], False),
+        (CallableToInt, Callable[[], None], False),
+        (Callable[[], None], CallableToNone, True),
+        (tuple[None], tuple[None], True),
+        (tuple[None], tuple[int | None], True),
+        (tuple[None], tuple[int], False),
     ],
+    ids=helpers.id_repr,
 )
-def test_issubtype_inheritance_e2e(a: m.MetaType, b: m.MetaType, expected: bool) -> None:
-    r = m.Registry()
-    s = converters.Scope()
-    a_meta = converters.convert_and_add(r, s, a)
-    b_meta = converters.convert_and_add(r, s, b)
-    actual = check.issubtype(r, a_meta, b_meta)
-    assert (actual is None) == expected
-
-
-@pytest.mark.parametrize(
-    "a, b, expected",
-    [
-        (list[int], list[int], True),
-        (list[int], list[str], False),
-    ],
-)
-def test_issubtype_generics_e2e(a: m.MetaType, b: m.MetaType, expected: bool) -> None:
-    r = m.Registry()
-    s = converters.Scope()
-    a_meta = converters.convert_and_add(r, s, a)
-    b_meta = converters.convert_and_add(r, s, b)
-    actual = check.issubtype(r, a_meta, b_meta)
-    assert (actual is None) == expected
-
-
-type[int]
+def test_issubtype_callables_none_e2e(a: object, b: object, expected: bool) -> None:
+    r, s = helpers.registry(builtins.int, builtins.NoneType, builtins.object)
+    actual = helpers.issubtype(r, s, a, b)
+    assert (actual is None) == expected, repr(actual)
