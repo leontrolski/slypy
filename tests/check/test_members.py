@@ -241,23 +241,24 @@ def test_property_setter_field() -> None:
     # Without a setter it is `readonly`, with one `t_set` is the type of the value
     name = runtime.assert_name_class(runtime.convert_and_add(r, s, ConcreteXProperty))
     assert r.get(name).fields == (m.Field("x", getter(name), readonly=True),)
-    assert concrete.concrete(r, name).attributes["x"] == concrete.ConcreteField(int_, readonly=True)
+    assert concrete.concrete(r, name)["x"] == concrete.ConcreteField(int_, readonly=True)
     name = runtime.assert_name_class(runtime.convert_and_add(r, s, ConcreteXSetter))
     assert r.get(name).fields == (m.Field("x", getter(name), t_set=int_),)
-    assert concrete.concrete(r, name).attributes["x"] == concrete.ConcreteField(int_, t_set=int_)
+    assert concrete.concrete(r, name)["x"] == concrete.ConcreteField(int_, t_set=int_)
     name = runtime.assert_name_class(runtime.convert_and_add(r, s, ConcreteXWideSetter))
     assert r.get(name).fields == (m.Field("x", getter(name), t_set=m.Union.make(int_, str_)),)
 
     # Which is specialized along with what it returns
     generic = runtime.assert_name_class(runtime.convert_and_add(r, s, GenericXSetter))
     [t] = r.get(generic).type_vars
+    assert isinstance(t, m.TypeVar)
     assert r.get(generic).fields == (m.Field("x", getter(generic), t_set=t),)
-    ts = concrete.concrete(r, m.ClassSpecialized(generic, (str_,))).attributes
+    ts = concrete.concrete(r, m.Specialized(generic, m.Tuple.make((str_,))))
     assert ts["x"] == concrete.ConcreteField(str_, t_set=str_)
 
     # And `Self` in it is whatever it is read from
     name = runtime.assert_name_class(runtime.convert_and_add(r, s, ConcreteXSelfSub))
-    assert concrete.concrete(r, name).attributes["x"] == concrete.ConcreteField(name, t_set=name)
+    assert concrete.concrete(r, name)["x"] == concrete.ConcreteField(name, t_set=name)
 
 
 @pytest.mark.parametrize(

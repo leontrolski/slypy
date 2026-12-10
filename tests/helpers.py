@@ -1,7 +1,8 @@
 import types
 import typing
 
-from slypy import check, metatypes as m, runtime
+from slypy import metatypes as m, runtime
+from slypy.check import subtype
 
 # Deliberately shares a name with the `T`s in the test modules
 T = typing.TypeVar("T")
@@ -28,10 +29,10 @@ def registry(*ts: object) -> tuple[m.Registry, runtime.Scope]:
 def issubtype(r: m.Registry, s: runtime.Scope, a: object, b: object) -> m.NotIsSubType | None:
     a_meta = runtime.convert_and_add(r, s, a)
     b_meta = runtime.convert_and_add(r, s, b)
-    return check.issubtype(r, a_meta, b_meta)
+    return subtype.issubtype(r, a_meta, b_meta)
 
 
 def issubtype_attr(r: m.Registry, s: runtime.Scope, a: object, attr: str, b: object) -> m.NotIsSubType | None:
     a_meta = runtime.convert_and_add(r, s, a)
     b_meta = runtime.convert_and_add(r, s, b)
-    return check.issubtype(r, m.GetAttr(a_meta, attr), b_meta)
+    return subtype.issubtype(r, m.GetAttr(a_meta, attr), b_meta)

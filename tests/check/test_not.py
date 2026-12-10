@@ -13,11 +13,11 @@ that is a class, a protocol or a callable. `None`, a `bool` and an enum are the 
 
 from __future__ import annotations
 import enum
-from typing import Any, Callable, Literal, Protocol
+from typing import Any, Callable, Literal, Protocol, cast
 
 import pytest
-from slypy import check, metatypes as m, runtime
-from slypy.check import variance
+from slypy import metatypes as m, runtime
+from slypy.check import subtype, variance
 from slypy.typeshed import builtins
 from tests import helpers
 
@@ -76,7 +76,8 @@ R, S = helpers.registry(builtins.int, builtins.str, builtins.bool, builtins.list
 
 
 def meta(t: object) -> m.MetaType:
-    return t if isinstance(t, m.MetaType) else runtime.convert_and_add(R, S, t)
+    # Not `isinstance(t, m.MetaType)`, as it has `Specialized[...]`s in it
+    return cast(m.MetaType, t) if isinstance(t, m.Base) else runtime.convert_and_add(R, S, t)
 
 
 def not_(t: object) -> m.MetaType:
@@ -94,7 +95,7 @@ def type_var(name: str, bound: object) -> m.TypeVar:
 def protocol_add(t: m.MetaType) -> m.MetaType:
     name = meta(ProtocolAddT)
     assert isinstance(name, m.ProtocolName)
-    return m.ProtocolSpecialized(name, (t,))
+    return m.Specialized(name, m.Tuple.make((t,)))
 
 
 FUTURE_INTERSECTION = pytest.mark.xfail(
@@ -219,7 +220,7 @@ FUTURE_TYPE_VAR_WITHIN = pytest.mark.xfail(
     ids=helpers.id_repr,
 )
 def test_issubtype_not(a: object, b: object, expected: bool) -> None:
-    actual = check.issubtype(R, meta(a), meta(b))
+    actual = subtype.issubtype(R, meta(a), meta(b))
     assert (actual is None) == expected, repr(actual)
 
 
@@ -227,12 +228,15 @@ def test_issubtype_not_variance() -> None:
     # A type var that is negated is contravariant
     box, object_ = m.ClassName("tests->Box"), m.ClassName("builtins->object")
     t = m.TypeVar("T", 0, box, object_, m.Variance.INFER_VARIANCE)
-    r = m.Registry(dict(R.refs))
+    r = m.Registry(dict(R._refs))
     r.add(box, m.Class(box, (t,), (object_,), (m.Field("x", m.Not(t), readonly=True),)))
     assert variance.infer_variances(r, box) == (m.Variance.CONTRAVARIANT,)
 
-    box_base, box_sub = m.ClassSpecialized(box, (meta(NotBase),)), m.ClassSpecialized(box, (meta(NotSub),))
-    assert check.issubtype(r, box_base, box_sub) is None
-    assert check.issubtype(r, box_sub, box_base) is not None
-    assert check.issubtype(r, m.GetAttr(box_base, "x"), not_(NotSub)) is None
-    assert check.issubtype(r, m.GetAttr(box_sub, "x"), not_(NotBase)) is not None
+    box_base, box_sub = (
+        m.Specialized(box, m.Tuple.make((meta(NotBase),))),
+        m.Specialized(box, m.Tuple.make((meta(NotSub),))),
+    )
+    assert subtype.issubtype(r, box_base, box_sub) is None
+    assert subtype.issubtype(r, box_sub, box_base) is not None
+    assert subtype.issubtype(r, m.GetAttr(box_base, "x"), not_(NotSub)) is None
+    assert subtype.issubtype(r, m.GetAttr(box_sub, "x"), not_(NotBase)) is not None

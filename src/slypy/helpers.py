@@ -1,4 +1,4 @@
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import enum
 from pathlib import Path
 
@@ -8,13 +8,20 @@ class Enum(enum.Enum):
         return f"{self.__class__.__name__}.{self.name}"
 
 
+NO_PATH = Path("NO_PATH")
+
+
 @dataclass(frozen=True, kw_only=True)
 class Position:
-    path: Path
-    lineno: int
-    col_offset: int
-    end_lineno: int
-    end_col_offset: int
+    path: Path = NO_PATH
+    lineno: int = -1
+    col_offset: int = -1
+    end_lineno: int = -1
+    end_col_offset: int = -1
+    runtime_object: object = field(default=None, repr=False, compare=False, hash=False)
+
+
+NO_POSITION = Position()
 
 
 def path_to_module(root: Path, path: Path) -> str:

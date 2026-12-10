@@ -1,12 +1,12 @@
 """What can be called has five shapes, all of which are compared as what `concrete.as_callable` makes of them.
 
 A `Callable`/`FnName`, a protocol with `__call__`, an instance of a class with `__call__`, a class object (see
-`_make_init`) and `Callable[..., X]`, which is a `m.Callable` with `m.AnyParameters`.
+`_make_init`) and `Callable[..., X]`, which is a `m.Callable` with `constants.ANY_PARAMS`.
 """
 
 from __future__ import annotations
 from typing import Any, Callable, Protocol, cast
-from slypy import metatypes as m, runtime
+from slypy import constants, metatypes as m, runtime
 
 import pytest
 from slypy.typeshed import builtins, types
@@ -172,6 +172,6 @@ def test_issubtype_callable_kinds_e2e(a: object, b: object, expected: bool) -> N
 def test_ellipsis() -> None:
     r, s = helpers.registry(builtins.int)
     ellipsis = runtime.convert_and_add(r, s, Callable[..., int])
-    assert ellipsis == m.Callable(parameters=m.AnyParameters(), returns=m.ClassName("builtins->int"))
+    assert ellipsis == m.Callable(parameters=constants.ANY_PARAMS, returns=m.ClassName("builtins->int"))
     assert repr(ellipsis) == "Callable[..., builtins->int]"
-    assert runtime.convert_and_add(r, s, Callable) == m.Callable(parameters=m.AnyParameters(), returns=m.Any())
+    assert runtime.convert_and_add(r, s, Callable) == m.Callable(parameters=constants.ANY_PARAMS, returns=m.Any())

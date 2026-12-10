@@ -14,7 +14,8 @@ import types
 from typing import Any, Callable, Literal, Self
 
 import pytest
-from slypy import check, metatypes as m, runtime
+from slypy import metatypes as m, runtime
+from slypy.check import align, subtype
 from slypy.check.subtype import get_attr
 from slypy.typeshed import builtins, types as typeshed_types
 from tests import helpers
@@ -219,12 +220,11 @@ def test_issubtype_get_attr(f: types.FunctionType, attr: str, expected: bool) ->
         builtins.int, builtins.str, builtins.object, builtins.NoneType, builtins.tuple, typeshed_types.FunctionType
     )
     fn = r.get(runtime.assert_name_fn(runtime.convert_and_add(r, s, f)))
-    assert isinstance(fn.parameters, tuple)
-    [a] = fn.parameters
+    [a] = align.params_named(fn.parameters).positionals
     read = a.t
     for name in attr.split("."):
         read = m.GetAttr(read, name)
-    actual = check.issubtype(r, read, fn.returns)
+    actual = subtype.issubtype(r, read, fn.returns)
     assert (actual is None) == expected, repr(actual)
 
 

@@ -1,7 +1,7 @@
 from __future__ import annotations
 from typing import Callable, Protocol
-from slypy import check, metatypes as m, runtime
-from slypy.check import specialize
+from slypy import metatypes as m, runtime
+from slypy.check import specialize, subtype
 
 import pytest
 from slypy.typeshed import builtins
@@ -51,32 +51,23 @@ def convert_and_add_specialized(r: m.Registry, s: runtime.Scope, t: object) -> m
     if not isinstance(t, Specialized):
         return runtime.convert_and_add(r, s, t)
     name = runtime.assert_name_fn(runtime.convert_and_add(r, s, t.fn))
-    return m.FnSpecialized(name, tuple(runtime.convert_and_add(r, s, arg) for arg in t.args))
+    return m.Specialized(name, m.Tuple.make(tuple(runtime.convert_and_add(r, s, arg) for arg in t.args)))
 
 
 def test_fn_specialized() -> None:
     r, s = helpers.registry(builtins.int, builtins.str)
     specialized = convert_and_add_specialized(r, s, Specialized(pair, int, str))
-    assert isinstance(specialized, m.FnSpecialized)
+    assert isinstance(specialized, m.Specialized)
 
     # In declaration order, not the order they appear in the parameters
     assert repr(r.get(specialized.t).type_vars) == f"(T@{specialized.t!r}, U@{specialized.t!r})"
-    assert specialize.specialize_fn(r, specialized) == m.Callable(
+    assert specialize.specialize(r, specialized) == m.Callable(
         name=m.FnName("tests.check.test_functions->pair"),
         type_vars=(),
-        parameters=(
-            m.Parameter(
-                kind=m.ParameterKind.POSITIONAL_OR_KEYWORD,
-                name="u",
-                t=m.ClassName("builtins->str"),
-            ),
-            m.Parameter(
-                kind=m.ParameterKind.POSITIONAL_OR_KEYWORD,
-                name="t",
-                t=m.ClassName("builtins->int"),
-            ),
+        parameters=m.Params(
+            either=(m.Param("u", m.ClassName("builtins->str")), m.Param("t", m.ClassName("builtins->int"))),
         ),
-        returns=m.Tuple((m.ClassName("builtins->int"), m.ClassName("builtins->str"))),
+        returns=m.Tuple.make((m.ClassName("builtins->int"), m.ClassName("builtins->str"))),
     )
 
 
@@ -139,5 +130,5 @@ def test_issubtype_fn_specialized_e2e(a: object, b: object, expected: bool) -> N
     r, s = helpers.registry(builtins.int, builtins.str, builtins.list)
     a_meta = convert_and_add_specialized(r, s, a)
     b_meta = convert_and_add_specialized(r, s, b)
-    actual = check.issubtype(r, a_meta, b_meta)
+    actual = subtype.issubtype(r, a_meta, b_meta)
     assert (actual is None) == expected, repr(actual)

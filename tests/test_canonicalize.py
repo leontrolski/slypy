@@ -37,6 +37,10 @@ REGISTRY = m.Registry(
 )
 
 
+AB_TYPE = m.Union.make(m.Type(A), m.Type(B))
+Ts = m.TypeVarTuple(name="Ts", index=0, at=A)
+
+
 @pytest.mark.parametrize(
     "input_type, expected",
     [
@@ -164,9 +168,19 @@ REGISTRY = m.Registry(
             id="type_alias_union_flatten",
         ),
         pytest.param(
-            m.Tuple((m.Type(AliasAB),)),
-            m.Tuple((m.Union.make(m.Type(A), m.Type(B)),)),
+            m.Tuple.make((m.Type(AliasAB),)),
+            m.Tuple.make((m.Union.make(m.Type(A), m.Type(B)),)),
             id="type_alias_in_tuple",
+        ),
+        pytest.param(
+            m.Tuple.make((m.Type(AliasAB),), m.Type(AliasAB), (m.Type(AliasA),)),
+            m.Tuple.make((AB_TYPE,), AB_TYPE, (m.Type(A),)),
+            id="type_alias_in_tuple_unpack",
+        ),
+        pytest.param(
+            m.Tuple.make((m.Type(AliasA),), Ts),
+            m.Tuple.make((m.Type(A),), Ts),
+            id="type_alias_in_tuple_type_var_tuple",
         ),
         pytest.param(
             m.Type(AliasAny),
@@ -195,7 +209,7 @@ REGISTRY = m.Registry(
         ),
         pytest.param(
             m.Type(m.TypeAlias("AliasMissing")),
-            m.Unknown(),
+            m.Error("Missing name: AliasMissing"),
             id="type_alias_missing",
         ),
     ],

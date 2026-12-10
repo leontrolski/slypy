@@ -13,7 +13,7 @@ from __future__ import annotations
 from typing import Any, Callable, Protocol, cast
 
 import pytest
-from slypy import check, metatypes as m, runtime
+from slypy import metatypes as m, runtime
 from slypy.typeshed import builtins
 from slypy.typeshed.typing import Iterable
 from tests import helpers
@@ -136,19 +136,17 @@ _tuple_empty_4: tuple[int] = cast(tuple[()], None)  # type: ignore[assignment]
 @pytest.mark.parametrize(
     "a, b, expected",
     [
-        (m.Tuple(()), tuple[int, ...], True),
-        (tuple[Any, ...], m.Tuple(()), True),
-        (tuple[int, ...], m.Tuple(()), False),
-        (m.Tuple(()), tuple[int], False),
+        (tuple[()], tuple[int, ...], True),
+        (tuple[Any, ...], tuple[()], True),
+        (tuple[int, ...], tuple[()], False),
+        (tuple[()], tuple[int], False),
     ],
     ids=helpers.id_repr,
 )
 def test_issubtype_tuples_empty(a: object, b: object, expected: bool) -> None:
-    # `runtime` cannot convert `tuple[()]`, as it has no args
     r, s = helpers.registry(builtins.int, builtins.object)
-    a_meta = a if isinstance(a, m.Tuple) else runtime.convert_and_add(r, s, a)
-    b_meta = b if isinstance(b, m.Tuple) else runtime.convert_and_add(r, s, b)
-    actual = check.issubtype(r, a_meta, b_meta)
+    assert runtime.convert_and_add(r, s, tuple[()]) == m.Tuple.make(())
+    actual = helpers.issubtype(r, s, a, b)
     assert (actual is None) == expected, repr(actual)
 
 
@@ -285,6 +283,8 @@ def test_issubtype_tuple_methods(a: object, method_name: str, b: object, expecte
 def test_convert_tuple() -> None:
     r, s = helpers.registry(builtins.int, builtins.object)
     int_ = m.ClassName("builtins->int")
-    assert runtime.convert_and_add(r, s, tuple) == m.Tuple(m.Any())
-    assert r.get(runtime.assert_name_class(runtime.convert_and_add(r, s, IntPair))).bases == (m.Tuple((int_, int_)),)
-    assert r.get(runtime.assert_name_class(runtime.convert_and_add(r, s, Bare))).bases == (m.Tuple(m.Any()),)
+    assert runtime.convert_and_add(r, s, tuple) == m.Tuple.make((), m.Any())
+    assert r.get(runtime.assert_name_class(runtime.convert_and_add(r, s, IntPair))).bases == (
+        m.Tuple.make((int_, int_)),
+    )
+    assert r.get(runtime.assert_name_class(runtime.convert_and_add(r, s, Bare))).bases == (m.Tuple.make((), m.Any()),)

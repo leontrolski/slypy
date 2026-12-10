@@ -2,12 +2,13 @@
 
 That is in `issubtype_class` (type args) and `_issubtype_fields` (settable attributes). So `Any` is compatible both
 ways, and the same type built two ways is one type. Comparing both ways also gets a recursive protocol back to the
-comparison it started with, which is taken to hold while it is in progress (see `_seen`).
+comparison it started with, which is taken to hold while it is in progress (see `m.Pending`).
 """
 
 from __future__ import annotations
 from typing import Any, Protocol, cast
-from slypy import check, metatypes as m, runtime
+from slypy import metatypes as m, runtime
+from slypy.check import subtype
 
 import pytest
 from slypy.typeshed import builtins
@@ -79,8 +80,10 @@ def test_issubtype_invariance_get_attr() -> None:
     r, s = helpers.registry(builtins.int, builtins.list)
     list_ = m.ClassName("builtins->list")
     x = m.GetAttr(runtime.assert_name_class(runtime.convert_and_add(r, s, ConcreteInt)), "x")
-    actual = check.issubtype(
-        r, m.ClassSpecialized(list_, (x,)), m.ClassSpecialized(list_, (m.ClassName("builtins->int"),))
+    actual = subtype.issubtype(
+        r,
+        m.Specialized(list_, m.Tuple.make((x,))),
+        m.Specialized(list_, m.Tuple.make((m.ClassName("builtins->int"),))),
     )
     assert actual is None, repr(actual)
 

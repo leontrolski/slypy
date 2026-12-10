@@ -3,8 +3,8 @@ from __future__ import annotations
 import decimal
 import enum
 import types
-from typing import Annotated, Callable, ClassVar, Generic, Literal, NewType, Optional, Protocol, Self, TypeVar, cast
-from slypy import metatypes as m, runtime
+from typing import Annotated, Callable, ClassVar, Generic, Literal, NewType, Optional, Protocol, Self, TypeVar
+from slypy import helpers as sly_helpers, metatypes as m, runtime
 
 import pytest
 from slypy.typeshed import builtins
@@ -150,18 +150,7 @@ def test_function() -> None:
     assert r.get(name) == m.Callable(
         name=name,
         type_vars=(),
-        parameters=(
-            m.Parameter(
-                kind=m.ParameterKind.POSITIONAL_OR_KEYWORD,
-                name="x",
-                t=int_name,
-            ),
-            m.Parameter(
-                kind=m.ParameterKind.KEYWORD_ONLY,
-                name="y",
-                t=m.Unknown(),
-            ),
-        ),
+        parameters=m.Params(either=(m.Param("x", int_name),), keyword=(m.Param("y", m.Unknown()),)),
         returns=int_name,
     )
 
@@ -170,7 +159,7 @@ def test_function() -> None:
     assert r.get(name) == m.Callable(
         name=name,
         type_vars=(),
-        parameters=(),
+        parameters=m.Params(),
         returns=m.Unknown(),
     )
 
@@ -187,14 +176,12 @@ def test_none() -> None:
     assert r.get(name) == m.Callable(
         name=name,
         type_vars=(),
-        parameters=(
-            m.Parameter(kind=m.ParameterKind.POSITIONAL_OR_KEYWORD, name="x", t=none_name),
-            m.Parameter(
-                kind=m.ParameterKind.POSITIONAL_OR_KEYWORD,
-                name="y",
-                t=m.ClassSpecialized(m.ClassName("builtins->list"), (none_name,)),
+        parameters=m.Params(
+            either=(
+                m.Param("x", none_name),
+                m.Param("y", m.Specialized(m.ClassName("builtins->list"), m.Tuple.make((none_name,)))),
+                m.Param("z", m.Tuple.make((), none_name)),
             ),
-            m.Parameter(kind=m.ParameterKind.POSITIONAL_OR_KEYWORD, name="z", t=m.Tuple(none_name)),
         ),
         returns=none_name,
     )
@@ -203,7 +190,7 @@ def test_none() -> None:
     assert runtime.convert_and_add(r, s, type[None]) == m.Type(none_name)
     assert runtime.convert_and_add(r, s, int | None) == m.Union.make(m.ClassName("builtins->int"), none_name)
     assert runtime.convert_and_add(r, s, Callable[[None], None]) == m.Callable(
-        parameters=(m.Parameter(kind=m.ParameterKind.POSITIONAL_ONLY, name=None, t=none_name),),
+        parameters=m.Params(positional=(m.Param(None, none_name),)),
         returns=none_name,
     )
 
@@ -245,31 +232,24 @@ def test_cls() -> None:
             m.Field("object_", m.ClassName("tests.runtime.test_convert->Bar")),
             m.Field(
                 "array_of_objects",
-                m.ClassSpecialized(
+                m.Specialized(
                     m.ClassName("builtins->list"),
-                    (m.ClassName("tests.runtime.test_convert->Bar"),),
+                    m.Tuple.make((m.ClassName("tests.runtime.test_convert->Bar"),)),
                 ),
             ),
             m.Field("recursive", m.ClassName("tests.runtime.test_convert->Recursive")),
             m.Field(
                 "union_array",
-                m.ClassSpecialized(
+                m.Specialized(
                     m.ClassName("builtins->list"),
-                    (m.Union.make(m.ClassName("builtins->int"), m.ClassName("builtins->NoneType")),),
+                    m.Tuple.make((m.Union.make(m.ClassName("builtins->int"), m.ClassName("builtins->NoneType")),)),
                 ),
             ),
             m.Field(
                 "function",
                 m.Callable(
-                    position=None,
-                    parameters=(
-                        m.Parameter(
-                            position=None,
-                            kind=m.ParameterKind.POSITIONAL_ONLY,
-                            name=None,
-                            t=m.ClassName("builtins->int"),
-                        ),
-                    ),
+                    position=sly_helpers.NO_POSITION,
+                    parameters=m.Params(positional=(m.Param(None, m.ClassName("builtins->int")),)),
                     returns=m.ClassName("builtins->int"),
                 ),
             ),
@@ -301,9 +281,9 @@ def test_cls() -> None:
             ),
             m.Field(
                 "children",
-                m.ClassSpecialized(
+                m.Specialized(
                     runtime.get_name(list),  # type: ignore[arg-type]
-                    (m.ClassName("tests.runtime.test_convert->Recursive"),),
+                    m.Tuple.make((m.ClassName("tests.runtime.test_convert->Recursive"),)),
                 ),
             ),
         ),
@@ -366,7 +346,7 @@ class ListOfInts(list[int]): ...
 
 
 def test_generic() -> None:
-    r = cast(runtime.RegistryRecursive, m.Registry())
+    r = m.Registry()
     s = runtime.Scope(at=m.ClassName("brr"))
 
     assert runtime.get_bases(r, s, MyGeneric, "class") == runtime.Bases(
@@ -426,9 +406,9 @@ def test_generic() -> None:
     )
     assert runtime.get_bases(r, s, ListOfInts, "class") == runtime.Bases(
         bases=(
-            m.ClassSpecialized(
+            m.Specialized(
                 m.ClassName("builtins->list"),
-                (m.ClassName("builtins->int"),),
+                m.Tuple.make((m.ClassName("builtins->int"),)),
             ),
         ),
         type_vars=(),
@@ -464,9 +444,10 @@ def test_generic() -> None:
 
 def test_type_var_variance() -> None:
     # A `TypeVar` is what it is declared as, only that of a `class X[T]` is inferred
-    r = cast(runtime.RegistryRecursive, m.Registry())
+    r = m.Registry()
     s = runtime.Scope(at=m.ClassName("brr"))
     [inferred] = runtime.get_type_params(MyGenericNewStyle)
+    assert isinstance(inferred, TypeVar)
     type_vars = (U, TypeVar("TCo", covariant=True), TypeVar("TContra", contravariant=True), inferred)
     assert [runtime.convert_type_var(r, s, t).variance for t in type_vars] == [
         m.Variance.INVARIANT,
@@ -499,16 +480,17 @@ def test_generic_functions() -> None:
                 variance=m.Variance.INVARIANT,
             ),
         ),
-        parameters=(
-            m.Parameter(
-                kind=m.ParameterKind.POSITIONAL_OR_KEYWORD,
-                name="x",
-                t=m.TypeVar(
-                    name="T",
-                    index=0,
-                    at=m.FnName("tests.runtime.test_convert->f_with_generic"),
-                    bound=m.ClassName("builtins->int"),
-                    variance=m.Variance.INVARIANT,
+        parameters=m.Params(
+            either=(
+                m.Param(
+                    "x",
+                    m.TypeVar(
+                        name="T",
+                        index=0,
+                        at=m.FnName("tests.runtime.test_convert->f_with_generic"),
+                        bound=m.ClassName("builtins->int"),
+                        variance=m.Variance.INVARIANT,
+                    ),
                 ),
             ),
         ),
@@ -533,27 +515,29 @@ def test_generic_functions() -> None:
                 variance=m.Variance.INFER_VARIANCE,
             ),
         ),
-        parameters=(
-            m.Parameter(
-                kind=m.ParameterKind.POSITIONAL_OR_KEYWORD,
-                name="x",
-                t=m.TypeVar(
-                    name="V",
-                    index=0,
-                    at=m.FnName("tests.runtime.test_convert->f_with_generic_new_style"),
-                    bound=m.Intersection.make(),
-                    variance=m.Variance.INFER_VARIANCE,
+        parameters=m.Params(
+            either=(
+                m.Param(
+                    "x",
+                    m.TypeVar(
+                        name="V",
+                        index=0,
+                        at=m.FnName("tests.runtime.test_convert->f_with_generic_new_style"),
+                        bound=m.Intersection.make(),
+                        variance=m.Variance.INFER_VARIANCE,
+                    ),
                 ),
             ),
         ),
-        returns=m.Tuple(
+        returns=m.Tuple.make(
+            (),
             m.TypeVar(
                 name="V",
                 index=0,
                 at=m.FnName("tests.runtime.test_convert->f_with_generic_new_style"),
                 bound=m.Intersection.make(),
                 variance=m.Variance.INFER_VARIANCE,
-            )
+            ),
         ),
     )
 
@@ -609,20 +593,43 @@ def test_new_type() -> None:
     assert r.get(name) == m.Class(name, (), (int_name,), (m.Field("__init__", m.Method(fn=init)),))
     assert r.get(init) == m.Callable(
         name=init,
-        parameters=(
-            m.Parameter(kind=m.ParameterKind.POSITIONAL_OR_KEYWORD, name="self", t=m.Unknown()),
-            m.Parameter(kind=m.ParameterKind.POSITIONAL_OR_KEYWORD, name="item", t=int_name),
-        ),
+        parameters=m.Params(either=(m.Param("self", m.Unknown()), m.Param("item", int_name))),
         returns=m.ClassName("builtins->NoneType"),
     )
 
     admin = runtime.assert_name_class(runtime.convert_and_add(r, s, AdminId))
     assert r.get(admin).bases == (name,)
-    assert runtime.convert_and_add(r, s, list[UserId]) == m.ClassSpecialized(m.ClassName("builtins->list"), (name,))
+    assert runtime.convert_and_add(r, s, list[UserId]) == m.Specialized(
+        m.ClassName("builtins->list"), m.Tuple.make((name,))
+    )
     assert runtime.convert_and_add(r, s, type[UserId]) == m.Type(name)
 
 
 type LinkedList = tuple[int, LinkedList | None]
+
+
+def test_annotated_stripped() -> None:
+    r, s = helpers.registry(builtins.int, builtins.list)
+    int_name = m.ClassName("builtins->int")
+
+    assert runtime.convert_and_add(r, s, Annotated[int, "count"]) == int_name
+
+    meta = runtime.convert_and_add(r, s, Annotated[list[int], "items"])
+    assert meta == m.Specialized(m.ClassName("builtins->list"), m.Tuple.make((int_name,)))
+    assert meta.position.runtime_object == Annotated[list[int], "items"]
+
+    meta = runtime.convert_and_add(r, s, Annotated[Annotated[list[int], "inner"], "outer"])
+    assert meta == m.Specialized(m.ClassName("builtins->list"), m.Tuple.make((int_name,)))
+    assert meta.position.runtime_object == Annotated[Annotated[list[int], "inner"], "outer"]
+
+
+def test_annotated_field_runtime_object() -> None:
+    r, s = helpers.registry()
+    name = runtime.assert_name_class(runtime.convert_and_add(r, s, MyClass))
+    fields = {field.name: field for field in r.get(name).fields}
+    optional = fields["optional"].t
+    assert optional == m.Union.make(m.ClassName("builtins->float"), m.ClassName("builtins->NoneType"))
+    assert optional.position.runtime_object == Annotated[Optional[float], "Blergg"]
 
 
 def test_recursive_type_alias() -> None:
@@ -630,8 +637,8 @@ def test_recursive_type_alias() -> None:
     a_meta = runtime.convert_and_add(r, s, LinkedList)
     assert a_meta == m.TypeAlias(absolute_name="tests.runtime.test_convert->LinkedList")
 
-    assert r.get(m.TypeAlias(absolute_name="tests.runtime.test_convert->LinkedList")) == m.Tuple(
-        ts=(
+    assert r.get(m.TypeAlias(absolute_name="tests.runtime.test_convert->LinkedList")) == m.Tuple.make(
+        (
             m.ClassName(absolute_name="builtins->int"),
             m.Union(
                 ts=frozenset(

@@ -7,7 +7,7 @@ from slypy import helpers, metatypes as m
 from slypy import constants
 
 
-def make_union(ts: Iterable[m.MetaType], position: helpers.Position | None) -> m.MetaType:
+def make_union(ts: Iterable[m.MetaType], position: helpers.Position) -> m.MetaType:
     members = _flatten(ts, m.Union)
     members = _absorb(members)
     if len(members) == 1:
@@ -15,7 +15,7 @@ def make_union(ts: Iterable[m.MetaType], position: helpers.Position | None) -> m
     return m.Union(frozenset(members), position=position)
 
 
-def make_intersection(ts: Iterable[m.MetaType], position: helpers.Position | None) -> m.MetaType:
+def make_intersection(ts: Iterable[m.MetaType], position: helpers.Position) -> m.MetaType:
     members = {u for u in _flatten(ts, m.Intersection) if u != constants.OBJECT}
     for u in members:
         if isinstance(u, m.Union):
@@ -28,13 +28,11 @@ def make_intersection(ts: Iterable[m.MetaType], position: helpers.Position | Non
     if len(members) == 1:
         return next(iter(members))
     if not members:
-        if position is None:
-            return constants.OBJECT
         return replace(constants.OBJECT, position=position)
     return m.Intersection(frozenset(members), position=position)
 
 
-def make_not(t: m.MetaType, position: helpers.Position | None) -> m.MetaType:
+def make_not(t: m.MetaType, position: helpers.Position) -> m.MetaType:
     t = _normalize(t)
     if isinstance(t, m.Not):
         return t.t
@@ -49,13 +47,15 @@ def make_not(t: m.MetaType, position: helpers.Position | None) -> m.MetaType:
     return m.Not(t, position=position)
 
 
-def make_type(t: m.MetaType, position: helpers.Position | None) -> m.MetaType:
+def make_type(t: m.MetaType, position: helpers.Position) -> m.MetaType:
     t = _normalize(t)
     if isinstance(t, m.Any):
         return m.TypeAny(position=position)
     if isinstance(t, m.Unknown | m.Error):
         return t
-    if isinstance(t, m.MetaTypeAllowedInType):
+    if m.is_either(t, m.ClassName | m.ProtocolName | m.TypedDictName) or isinstance(
+        t, m.TypeVar | m.Tuple | m.Callable | m.TypeAlias
+    ):
         return m.Type(t, position=position)
     if isinstance(t, m.Union):
         return make_union((make_type(u, position) for u in t.ts), position)
@@ -122,14 +122,13 @@ Passthrough = (
     | m.Error
     | m.ClassName
     | m.ProtocolName
+    | m.TypedDictName
     | m.FnName
+    | m.Specialized
     | m.TypeAlias
     | m.TypeAny
     | m.Callable
     | m.TypeVar
-    | m.ClassSpecialized
-    | m.ProtocolSpecialized
-    | m.FnSpecialized
     | m.Unknown
     | m.Any
     | m.GetAttr
@@ -137,6 +136,8 @@ Passthrough = (
     | m.NoReturn
     | m.TypeIs
     | m.TypeGuard
+    | m.Params
+    | m.Concatenate
 )
 
 
@@ -159,9 +160,10 @@ def canonicalize(r: m.Registry, t: m.MetaType) -> m.MetaType:
     if isinstance(t, Passthrough):
         return t
     if isinstance(t, m.Tuple):
-        if isinstance(t.ts, tuple):
-            return m.Tuple(tuple(canonicalize(r, u) for u in t.ts), position=t.position)
-        return m.Tuple(canonicalize(r, t.ts), position=t.position)
+        prefix = tuple(canonicalize(r, u) for u in t.prefix)
+        suffix = tuple(canonicalize(r, u) for u in t.suffix)
+        many = t.many if isinstance(t.many, m.TypeVarTuple | None) else canonicalize(r, t.many)
+        return m.Tuple.make(prefix, many, suffix, position=t.position)
     if isinstance(t, m.Type):
         # Note: we can't recursively expand `TypeAlias`s as they could contain recursive references.
         return m.Type.make(_expand(r, t.t), position=t.position)

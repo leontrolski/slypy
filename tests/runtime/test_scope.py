@@ -2,7 +2,8 @@ import dataclasses
 from typing import Generic, TypeVar, cast
 
 import pytest
-from slypy import check, metatypes as m, runtime
+from slypy import metatypes as m, runtime
+from slypy.check import align, subtype
 from slypy.check.subtype import get_attr
 from slypy.typeshed import builtins
 from tests import helpers
@@ -64,8 +65,8 @@ def test_referenced_method_keeps_its_own_type_vars(first: type[object]) -> None:
     b_meta = runtime.convert_and_add(r, s, Producer[int | str])
 
     # `Producer` is covariant, unless `Helper.identity`'s `T` gets mistaken for `Producer`'s
-    assert check.issubtype(r, a_meta, b_meta) is None
-    assert check.issubtype(r, b_meta, a_meta) is not None
+    assert subtype.issubtype(r, a_meta, b_meta) is None
+    assert subtype.issubtype(r, b_meta, a_meta) is not None
 
     name = m.FnName("tests.runtime.test_scope->Helper.identity")
     assert r.get(name).returns == m.TypeVar(
@@ -112,7 +113,7 @@ def test_same_name_type_vars() -> None:
     assert m.walk(type_var_other, lambda t: t) == type_var_other
 
     specialized = runtime.convert_and_add(r, s, SameName[int, str])
-    assert isinstance(specialized, m.ClassSpecialized)
+    assert isinstance(specialized, m.Specialized)
     assert get_attr(r, m.GetAttr(specialized, "first")) == m.ClassName("builtins->int")
     assert get_attr(r, m.GetAttr(specialized, "second")) == m.ClassName("builtins->str")
 
@@ -127,8 +128,6 @@ def test_same_name_type_vars_function() -> None:
         bound=m.Intersection.make(),
         variance=m.Variance.INVARIANT,
     )
-    parameters = r.get(name).parameters
-    assert not isinstance(parameters, m.AnyParameters)
-    x, y = parameters
+    x, y = align.params_named(r.get(name).parameters).positionals
     assert x.t == type_var
     assert y.t == dataclasses.replace(type_var, index=1)

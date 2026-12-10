@@ -1,6 +1,7 @@
 from __future__ import annotations
 from typing import Callable, ClassVar, Literal, Protocol, Self, cast
-from slypy import check, metatypes as m, runtime
+from slypy import metatypes as m, runtime
+from slypy.check import subtype
 
 import pytest
 from slypy.typeshed import builtins
@@ -834,7 +835,7 @@ def test_issubtype_tuple_protocol_e2e(a: m.MetaType, b: m.MetaType, expected: bo
 def test_issubtype_tuple_protocol_empty(b: m.MetaType, expected: bool) -> None:
     # `runtime` cannot convert `tuple[()]`, as it has no args
     r, s = helpers.registry(builtins.int, builtins.str, builtins.object, builtins.tuple, Iterator)
-    actual = check.issubtype(r, m.Tuple(()), runtime.convert_and_add(r, s, b))
+    actual = subtype.issubtype(r, m.Tuple.make(()), runtime.convert_and_add(r, s, b))
     assert (actual is None) == expected, repr(actual)
 
 
@@ -942,6 +943,24 @@ class ConcretePongOther:
         return 1
 
 
+class ProtocolLoop(Protocol):
+    def loop(self) -> ProtocolLoop: ...
+    def stop(self) -> int: ...
+
+
+class ConcreteLoop:
+    def loop(self) -> ConcreteLoopStop:
+        return ConcreteLoopStop()
+
+
+class ConcreteLoopStop:
+    def loop(self) -> ConcreteLoop:
+        return ConcreteLoop()
+
+    def stop(self) -> int:
+        return 1
+
+
 class ProtocolEqual(Protocol):
     def equal(self, other: ProtocolEqual) -> bool: ...
 
@@ -1003,6 +1022,9 @@ _recursive_14: ProtocolEqual = cast(ConcreteEqual, None)  # type: ignore[assignm
 # Or with its type args moved around
 _recursive_15: ProtocolSwap[int, str] = cast(ConcreteSwap[int, str], None)
 _recursive_16: ProtocolSwap[int, str] = cast(ConcreteSwap[int, int], None)  # type: ignore[assignment]
+# One that only holds while another is taken to does not when that one turns out not to
+_recursive_17: ProtocolLoop = cast(ConcreteLoop, None)  # type: ignore[assignment]
+_recursive_18: ProtocolLoop = cast(ConcreteLoopStop, None)  # type: ignore[assignment]
 
 
 @pytest.mark.parametrize(
@@ -1024,6 +1046,8 @@ _recursive_16: ProtocolSwap[int, str] = cast(ConcreteSwap[int, int], None)  # ty
         (ConcreteEqual, ProtocolEqual, False),
         (ConcreteSwap[int, str], ProtocolSwap[int, str], True),
         (ConcreteSwap[int, int], ProtocolSwap[int, str], False),
+        (ConcreteLoop, ProtocolLoop, False),
+        (ConcreteLoopStop, ProtocolLoop, False),
     ],
     ids=helpers.id_repr,
 )

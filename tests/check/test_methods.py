@@ -1,6 +1,7 @@
 from __future__ import annotations
 from typing import Any, Callable
-from slypy import check, metatypes as m, runtime
+from slypy import metatypes as m, runtime
+from slypy.check import subtype
 from slypy.check.subtype import get_attr
 
 import pytest
@@ -42,22 +43,16 @@ class MethodStar:
 def test_method_as_fn() -> None:
     r, s = helpers.registry(builtins.int, builtins.str, MethodParent, MethodChild)
 
-    defined_on = m.ClassSpecialized(
+    defined_on = m.Specialized(
         m.ClassName("tests.check.test_methods->MethodParent"),
-        (m.ClassName("builtins->int"),),
+        m.Tuple.make((m.ClassName("builtins->int"),)),
     )
     fn = m.FnName("tests.check.test_methods->MethodParent.f")
     self_var = m.self_typevar(defined_on)
     assert get_attr(r, m.GetAttr(m.Type(defined_on), "f")) == m.Callable(
         name=fn,
         type_vars=(self_var,),
-        parameters=(
-            m.Parameter(
-                kind=m.ParameterKind.POSITIONAL_OR_KEYWORD,
-                name="self",
-                t=self_var,
-            ),
-        ),
+        parameters=m.Params(positional=(m.Param(None, self_var),)),
         returns=m.ClassName("builtins->int"),
     )
 
@@ -134,5 +129,5 @@ def test_get_attr_missing() -> None:
     name = runtime.assert_name_class(runtime.convert_and_add(r, s, Methods))
     missing = m.GetAttr(name, "missing")
     assert get_attr(r, missing) == m.Unknown()
-    assert check.issubtype(r, missing, m.ClassName("builtins->object")) is not None
-    assert check.issubtype(r, m.ClassName("builtins->object"), missing) is not None
+    assert subtype.issubtype(r, missing, m.ClassName("builtins->object")) is not None
+    assert subtype.issubtype(r, m.ClassName("builtins->object"), missing) is not None

@@ -1,103 +1,99 @@
 from __future__ import annotations
 
-import contextlib
-import contextvars
 import dataclasses
 import typing
 from slypy import constants, metatypes as m
-from slypy.check import concrete, parameters, solve, specialize, variance
-
-
-# FUTURE: some caching (readonly registry?) + think about how often to `canonicalize`
-def issubtype(r: m.Registry, a: m.MetaType, b: m.MetaType) -> m.NotIsSubType | None:
-    with solve.collecting(None):
-        return _issubtype(r, a, b)
+from slypy.check import align, concrete, solve, specialize, variance
 
 
 SimpleConversion = m.GetAttr | m.LiteralString | m.NoReturn | m.TypeIs | m.TypeGuard
 
 
+def issubtype(r: m.Registry, a: m.MetaType, b: m.MetaType) -> m.NotIsSubType | None:
+    if a == b:
+        return None
+    if (cached := r.cache_get(a, b)) is not None:
+        return cached.result
+    pending = m.Pending(m.NotIsSubType(a, b, "{a} could be what {b} negates") if isinstance(b, m.Not) else None)
+    r.cache_set(a, b, pending)
+    out = _issubtype(r, a, b)
+    r.cache_set(a, b, out)
+    return out
+
+
 def _issubtype(r: m.Registry, a: m.MetaType, b: m.MetaType) -> m.NotIsSubType | None:
     if isinstance(a, SimpleConversion):
-        return _issubtype(r, _simple_conversion(r, a), b)
+        return issubtype(r, _simple_conversion(r, a), b)
     if isinstance(b, SimpleConversion):
-        return _issubtype(r, a, _simple_conversion(r, b))
+        return issubtype(r, a, _simple_conversion(r, b))
+    if m.is_either(a, m.ClassName | m.ProtocolName | m.TypedDictName):  # convert eg: `list` -> `list[Any]`
+        a = specialize.with_type_var_defaults(r, a)
+    if m.is_either(b, m.ClassName | m.ProtocolName | m.TypedDictName):
+        b = specialize.with_type_var_defaults(r, b)
 
-    if isinstance(a, m.ClassOrProtocolN):
-        a = specialize.with_defaults(r, a)
-    if isinstance(b, m.ClassOrProtocolN):
-        b = specialize.with_defaults(r, b)
-
-    if (bounds := solve.BOUNDS.get()) is not None:
-        if isinstance(a, solve.Unsolved) or isinstance(b, solve.Unsolved):
-            bounds.append((a, b))
-            if isinstance(b, solve.Unsolved) and not isinstance(b.bound, tuple) and solve.mentions(b.bound):
-                return _issubtype(r, a, b.bound)
-            return None
-        if isinstance(b, m.Union) and issubtype(r, a, b) is None:
-            return None  # `str` being a subtype of `T | str` says nothing about `T`
-
-    if isinstance(a, m.TypeAlias):
-        with _saw(a, b) as seen:
-            return None if seen else _issubtype(r, r.get(a), b)
-    if isinstance(b, m.TypeAlias):
-        with _saw(a, b) as seen:
-            return None if seen else _issubtype(r, a, r.get(b))
-    if isinstance(a, m.Type) and isinstance(a.t, m.TypeAlias):
-        with _saw(a, b) as seen:
-            return None if seen else _issubtype(r, m.Type.make(r.get(a.t)), b)
-    if isinstance(b, m.Type) and isinstance(b.t, m.TypeAlias):
-        with _saw(a, b) as seen:
-            return None if seen else _issubtype(r, a, m.Type.make(r.get(b.t)))
-
-    if isinstance(a, m.Any):
-        return None
-    if isinstance(b, m.Any):
-        return None
-
-    if isinstance(a, m.Intersection):
-        raise NotImplementedError()
-    if isinstance(b, m.Intersection):
-        raise NotImplementedError()
-
-    if isinstance(a, m.Unknown):
-        return m.NotIsSubType(a, b, "{a} is Unknown")
-    if isinstance(b, m.Unknown):
-        return m.NotIsSubType(a, b, "{b} is Unknown")
+    if isinstance((early := r.solver.return_early(r, a, b)), m.Early):
+        return early.result
 
     if isinstance(a, m.Error):
         return m.NotIsSubType(a, b, "{a} is an Error")
     if isinstance(b, m.Error):
         return m.NotIsSubType(a, b, "{b} is an Error")
-
+    if isinstance(a, m.Any):
+        return None
+    if isinstance(b, m.Any):
+        return None
+    if isinstance(a, m.Unknown):
+        return m.NotIsSubType(a, b, "{a} is Unknown")
+    if isinstance(b, m.Unknown):
+        return m.NotIsSubType(a, b, "{b} is Unknown")
     if b == constants.OBJECT:
         return None
 
+    if isinstance(a, m.TypeAlias):
+        return issubtype(r, r.get(a), b)
+    if isinstance(b, m.TypeAlias):
+        return issubtype(r, a, r.get(b))
+    if isinstance(a, m.Type) and isinstance(a.t, m.TypeAlias):
+        return issubtype(r, m.Type.make(r.get(a.t)), b)
+    if isinstance(b, m.Type) and isinstance(b.t, m.TypeAlias):
+        return issubtype(r, a, m.Type.make(r.get(b.t)))
+
     if isinstance(a, m.TypeVar):
         return issubtype_type_var(r, a, b)
-    if isinstance(a, m.Type) and (narrowed := _narrowed(a.t)):  # it is the same one of them wherever it is
-        swaps = [_swap(a.t, v) for v in narrowed]
-        return _all(a, b, "{a} is not a subtype of {b}", (_issubtype(r, m.walk(a, f), m.walk(b, f)) for f in swaps))
+    if isinstance(a, m.Type) and isinstance(a.t, m.TypeVar) and a.t.as_many:
+        pairs = ((m.swap(a, a.t, v), m.swap(b, a.t, v)) for v in a.t.as_many)
+        return _all(a, b, "{a} is not a subtype of {b}", (issubtype(r, u, v) for u, v in pairs))
+
     if isinstance(a, m.Union):
-        return _all(a, b, "union {a} is not a subtype of {b}", (_issubtype(r, x, b) for x in a.ts))
+        return _all(a, b, "union {a} is not a subtype of {b}", (issubtype(r, x, b) for x in a.ts))
     if isinstance(b, m.TypeVar):
         return m.NotIsSubType(a, b, "{a} is not a subtype of type var {b}, which could be any type within its bound")
     if isinstance(b, m.Union):
-        out = _any(a, b, "{a} is not a subtype of union {b}", (_issubtype(r, a, y) for y in b.ts))
+        out = _any(a, b, "{a} is not a subtype of union {b}", (issubtype(r, a, y) for y in b.ts))
         if out is None:
             return None
         if (
             any(isinstance(u, m.Literal) for u in b.ts)
             and (a_ := concrete.as_literal_union(r, a)) is not None
-            and _issubtype(r, a_, b) is None
+            and issubtype(r, a_, b) is None
         ):
             return None
         return out
-
     if isinstance(b, m.Not):
         return issubtype_not(r, a, b)
     if isinstance(a, m.Not):
-        return _all(a, b, "{a} is not a subtype of {b}", [_issubtype(r, constants.OBJECT, b)])
+        if (error := issubtype(r, constants.OBJECT, b)) is not None:
+            return m.NotIsSubType(a, b, "{a} is not a subtype of {b}", [error])
+        return None
+    if isinstance(a, m.Intersection):
+        raise NotImplementedError()
+    if isinstance(b, m.Intersection):
+        raise NotImplementedError()
+
+    if isinstance(a, m.Params | m.Concatenate) and isinstance(b, m.Params | m.Concatenate):
+        return issubtype_params(r, a, b)
+    if isinstance(a, m.Params | m.Concatenate) or isinstance(b, m.Params | m.Concatenate):
+        return m.NotIsSubType(a, b, "cannot compare {a} to {b}, as only one of them is parameters")
 
     if isinstance(a, m.Literal) and isinstance(b, m.Literal):
         return issubtype_literal(r, a, b)
@@ -105,43 +101,48 @@ def _issubtype(r: m.Registry, a: m.MetaType, b: m.MetaType) -> m.NotIsSubType | 
         return issubtype_literal_all(r, a, b)
     if isinstance(b, m.Literal):
         if (literal_union := concrete.as_literal_union(r, a)) is not None:
-            return _issubtype(r, literal_union, b)
+            return issubtype(r, literal_union, b)
         return m.NotIsSubType(a, b, "cannot compare non-literal {a} to literal {b}")
 
-    if isinstance(b, m.ProtocolN):
-        with _saw(a, b) as seen:
-            return None if seen else issubtype_protocol(r, a, b)
+    if m.is_either(b, m.ProtocolName):
+        return issubtype_protocol(r, a, b)
 
     if isinstance(a, m.Type) and isinstance(b, m.TypeAny):
         return None
     if isinstance(a, m.TypeAny) and isinstance(b, m.Type | m.TypeAny):
         return None
     if isinstance(a, m.Type) and isinstance(b, m.Type):
-        return _issubtype(r, a.t, b.t)
+        return issubtype(r, a.t, b.t)
     if isinstance(b, m.Type | m.TypeAny):
         return m.NotIsSubType(a, b, "cannot compare non-type {a} to type {b}")
 
-    if isinstance(b, m.FnName | m.FnSpecialized | m.Callable):
+    if m.is_either(b, m.FnName) or isinstance(b, m.Callable):
         a_callable, b_callable = concrete.as_callable(r, a), concrete.as_callable(r, b)
         if a_callable is None or b_callable is None:
             return m.NotIsSubType(a, b, "cannot compare non-callable {a} to callable {b}")
         return issubtype_callable(r, a_callable, b_callable)
+
+    if m.is_either(a, m.TypedDictName) and m.is_either(b, m.TypedDictName):
+        return issubtype_typed_dict(r, a, b)
+    if m.is_either(b, m.TypedDictName):
+        return m.NotIsSubType(a, b, "cannot compare non-TypedDict {a} to TypedDict {b}")
+    if m.is_either(a, m.TypedDictName):
+        if (error := issubtype(r, concrete.as_class(r, a), b)) is not None:
+            return m.NotIsSubType(a, b, "{a} is not a subtype of {b}", [error])
+        return None
 
     if isinstance(a, m.Tuple) and isinstance(b, m.Tuple):
         return issubtype_tuple(r, a, b)
     if isinstance(a, m.Tuple):
         return m.NotIsSubType(a, b, "cannot compare tuple {a} to non-tuple {b}")
 
-    if isinstance(a, m.ClassName | m.ClassSpecialized) and isinstance(b, m.ClassName | m.ClassSpecialized | m.Tuple):
+    if m.is_either(a, m.ClassName) and (m.is_either(b, m.ClassName) or isinstance(b, m.Tuple)):
         return issubtype_class(r, a, b)
     if isinstance(b, m.Tuple):
         return m.NotIsSubType(a, b, "cannot compare non-tuple {a} to tuple {b}")
-    if isinstance(b, m.ClassName | m.ClassSpecialized):
+    if m.is_either(b, m.ClassName):
         return m.NotIsSubType(a, b, "cannot compare non-class {a} to class {b}")
 
-    # FUTURE: handle truthiness like `ty`
-    # if isinstance(a, m._AlwaysTruthy | m._AlwaysFalsy) or isinstance(b, m._AlwaysTruthy | m._AlwaysFalsy):
-    #     raise NotImplementedError()
     typing.assert_never(a)
     typing.assert_never(b)
 
@@ -153,14 +154,14 @@ def issubtype_type_var(
 ) -> m.NotIsSubType | None:
     if a == b:
         return None
-    if isinstance(b, m.Union) and _any(a, b, "", (_issubtype(r, a, y) for y in b.ts)) is None:
+    if isinstance(b, m.Union) and _any(a, b, "", (issubtype(r, a, y) for y in b.ts)) is None:
         return None
     bounds = a.bound if isinstance(a.bound, tuple) else (a.bound,)
     return _all(
         a,
         b,
         "type var {a} is not a subtype of {b}",
-        (_issubtype(r, bound, b) for bound in bounds),
+        (issubtype(r, bound, b) for bound in bounds),
     )
 
 
@@ -170,20 +171,17 @@ def issubtype_not(
     b: m.Not,
 ) -> m.NotIsSubType | None:
     if isinstance(a, m.Not):
-        return _issubtype(r, b.t, a.t)  # contravariant
+        return issubtype(r, b.t, a.t)  # contravariant
 
     if isinstance(b.t, m.Literal):  # a single value, which is either an `a` or it is not
-        if _issubtype(r, b.t, a) is None:
+        if issubtype(r, b.t, a) is None:
             return m.NotIsSubType(a, b, "{a} could be what {b} negates")
         return None
 
     if (literals := concrete.as_literal_union(r, a)) is not None:
-        return _issubtype(r, literals, b)
+        return issubtype(r, literals, b)
 
-    with _saw(a, b) as seen:
-        if seen:
-            return m.NotIsSubType(a, b, "{a} could be what {b} negates")
-        return _issubtype(r, b.t, m.Not(a))
+    return issubtype(r, b.t, m.Not(a))
 
 
 def issubtype_literal(
@@ -201,7 +199,7 @@ def issubtype_literal_all(
     a: m.Literal,
     b: m.MetaType,
 ) -> m.NotIsSubType | None:
-    next_ = _issubtype(r, a.t, b)
+    next_ = issubtype(r, a.t, b)
     if next_ is None:
         return None
     because = [next_]
@@ -210,113 +208,122 @@ def issubtype_literal_all(
 
 def issubtype_protocol(
     r: m.Registry,
-    a: m.ClassOrProtocolN | m.Tuple | m.Type | m.TypeAny | m.FnName | m.FnSpecialized | m.Callable,
+    a: m.ClassN | m.ProtocolN | m.TypedDictN | m.FnN | m.Tuple | m.Type | m.TypeAny | m.Callable,
     b: m.ProtocolN,
 ) -> m.NotIsSubType | None:
+    because = list[m.NotIsSubType | None]()
     b_class = m.Type.make(b, position=b.position)
 
-    if isinstance(a, m.ClassOrProtocolN | m.Tuple):
-        a_ts = concrete.concrete(r, a).attributes
-        b_ts = concrete.concrete(r, b, t_self=a).attributes
+    if m.is_either(a, m.ClassName | m.ProtocolName | m.TypedDictName) or isinstance(a, m.Tuple):
+        a_ts = concrete.concrete(r, a)
+        b_ts = concrete.concrete(r, b, t_self=a)
         a_class = m.Type.make(a, position=a.position)
-        because = _issubtype_fields(r, a, b, a_ts, b_ts)
-        a_class_ts = concrete.concrete(r, a_class).attributes
-        b_class_ts = concrete.concrete(r, b_class, t_self=a).attributes
+        because.extend(_issubtype_field(r, a, b, k, a_ts.get(k), y) for k, y in b_ts.items())
+        a_class_ts = concrete.concrete(r, a_class)
+        b_class_ts = concrete.concrete(r, b_class, t_self=a)
         b_class_ts = {k: b_ for k, b_ in b_class_ts.items() if not b_.unbound}
-        because += _issubtype_fields(r, a_class, b_class, a_class_ts, b_class_ts)
+        because.extend(_issubtype_field(r, a_class, b_class, k, a_class_ts.get(k), y) for k, y in b_class_ts.items())
         return _all(a, b, "{a} does not conform to protocol {b}", because)
 
     if isinstance(a, m.TypeAny):
         return None  # it could have any attribute
 
-    a_ts = concrete.concrete(r, a).attributes
-    if isinstance(a, m.Type) and (a_callable := concrete.as_callable(r, a)) is not None:
-        a_ts["__call__"] = concrete.ConcreteField(a_callable, readonly=True)  # its `__init__`
-
-    b_ts = concrete.concrete(r, b, t_self=a if isinstance(a, m.Type) else None).attributes
-    because = _issubtype_fields(r, a, b, a_ts, b_ts)
+    a_ts = concrete.concrete(r, a, add_dunder_call=True)
+    b_ts = concrete.concrete(r, b, t_self=a if isinstance(a, m.Type) else None)
+    because.extend(_issubtype_field(r, a, b, k, a_ts.get(k), y) for k, y in b_ts.items())
     # FUTURE: actually check metaclass attributes?
-    for k, b_ in concrete.concrete(r, b_class).attributes.items():
-        if not b_.unbound:
+    for k, y in concrete.concrete(r, b_class).items():
+        if not y.unbound:
             because.append(m.NotIsSubType(a, b_class, f"the class of {{a}} cannot have attribute {k} in {{b}}"))
     return _all(a, b, "{a} does not conform to protocol {b}", because)
 
 
-def _issubtype_fields(
+def _issubtype_field(
     r: m.Registry,
     a: m.MetaType,
     b: m.MetaType,
-    a_ts: dict[str, concrete.ConcreteField],
-    b_ts: dict[str, concrete.ConcreteField],
-) -> list[m.NotIsSubType | None]:
-    because = list[m.NotIsSubType | None]()
-
-    for k, b_ in b_ts.items():
-        a_ = a_ts.get(k)
-        if a_ is None:
-            because.append(m.NotIsSubType(a, b, f"{{a}} missing attribute {k} in {{b}}"))
-        elif b_.readonly or _is_method(b_.t):  # methods and read-only properties are covariant
-            because.append(_issubtype(r, a_.t, b_.t))
-        elif a_.readonly or _is_method(a_.t):
-            because.append(m.NotIsSubType(a_.t, b_.t, "cannot compare non-settable {a} to settable {b}"))
-        elif a_.t_set is None and b_.t_set is None:  # invariant
-            because.append(_issame(r, a_.t, b_.t))
-        else:  # a property is covariant in what it returns, and contravariant in what it is set to
-            because.append(_issubtype(r, a_.t, b_.t))
-            because.append(_issubtype(r, b_.t_set or b_.t, a_.t_set or a_.t))
-
-    return because
+    key: str,
+    x: concrete.ConcreteField | None,
+    y: concrete.ConcreteField,
+) -> m.NotIsSubType | None:
+    where = f"attribute {key}"
+    if x is None:
+        return m.NotIsSubType(a, b, f"{{a}} missing attribute {key} in {{b}}")
+    if y.readonly or _is_method(y.t):  # methods and read-only properties are covariant
+        return _wrap_result(where, issubtype(r, x.t, y.t))
+    if x.readonly or _is_method(x.t):
+        return _wrap_result(where, m.NotIsSubType(x.t, y.t, "cannot compare non-settable {a} to settable {b}"))
+    if x.t_set is None and y.t_set is None:  # invariant
+        return _wrap_result(where, _issame(r, x.t, y.t))
+    # a property is covariant in what it returns, and contravariant in what it is set to
+    return (
+        _wrap_result(where, issubtype(r, x.t, y.t))  #
+        or _wrap_result(f"setting attribute {key}", issubtype(r, y.t_set or y.t, x.t_set or x.t))
+    )
 
 
 def _is_method(t: m.MetaType) -> bool:  # as opposed to a `typing.Callable`
     return isinstance(t, m.Callable) and t.name is not None
 
 
-def issubtype_tuple(
-    r: m.Registry,
-    a: m.Tuple,
-    b: m.Tuple,
-) -> m.NotIsSubType | None:
-    pairs: typing.Iterable[tuple[m.MetaType, m.MetaType]]
-    if not isinstance(b.ts, tuple):  # a tuple of any length is the union of the tuples of every length
-        pairs = ((u, b.ts) for u in (a.ts if isinstance(a.ts, tuple) else (a.ts,)))
-    elif not isinstance(a.ts, tuple):
-        if not isinstance(a.ts, m.Any):  # `tuple[Any, ...]` is the gradual tuple, compatible with every tuple
-            return m.NotIsSubType(a, b, "cannot compare non-static-tuple {a} to static-tuple {b}")
-        pairs = ((a.ts, v) for v in b.ts)
-    elif len(a.ts) != len(b.ts):
-        return m.NotIsSubType(a, b, "{a} is not the same length as {b}")
-    else:
-        pairs = zip(a.ts, b.ts, strict=True)
+def issubtype_tuple(r: m.Registry, a: m.Tuple, b: m.Tuple) -> m.NotIsSubType | None:
+    pairs = align.align_tuples(r.solver, a, b)
+    if isinstance(pairs, m.NotIsSubType):
+        return pairs
+    return _all(a, b, "{a} is not a subtype of {b}", (issubtype(r, u, v) for u, v in pairs))
 
-    return _all(a, b, "{a} is not a subtype of {b}", (_issubtype(r, u, v) for u, v in pairs))
+
+def issubtype_typed_dict(r: m.Registry, a: m.TypedDictN, b: m.TypedDictN) -> m.NotIsSubType | None:
+    a_dict, b_dict = concrete.concrete_dict(r, a), concrete.concrete_dict(r, b)
+    because = list[m.NotIsSubType | None]()
+    because.append(_issubtype_item(r, a, b, "every other key", a_dict.extra, b_dict.extra))
+    for k in a_dict.fields | b_dict.fields:
+        x, y = a_dict.fields.get(k, a_dict.extra), b_dict.fields.get(k, b_dict.extra)
+        because.append(_issubtype_item(r, a, b, f"key {k}", x, y))
+    return _all(a, b, "{a} is not a subtype of {b}", because)
+
+
+def _issubtype_item(
+    r: m.Registry,
+    a: m.TypedDictN,
+    b: m.TypedDictN,
+    key: str,
+    x: m.DictField,
+    y: m.DictField,
+) -> m.NotIsSubType | None:
+    if y.required and not x.required:  # read
+        return m.NotIsSubType(a, b, f"{key} is required in {{b}}, but not in {{a}}")
+    if y.readonly:  # is covariant
+        return _wrap_result(key, issubtype(r, x.t, y.t))
+    if x.readonly:  # set
+        return m.NotIsSubType(a, b, f"{key} is read-only in {{a}}, but not in {{b}}")
+    if x.required and not y.required:  # delete
+        return m.NotIsSubType(a, b, f"{key} is required in {{a}}, but not in {{b}}")
+    return _wrap_result(key, _issame(r, x.t, y.t))  # invariant
 
 
 def issubtype_class(
     r: m.Registry,
-    a: m.ClassName | m.ClassSpecialized,
-    b: m.ClassName | m.ClassSpecialized | m.Tuple,
+    a: m.ClassName | m.Specialized[m.ClassName],
+    b: m.ClassName | m.Specialized[m.ClassName] | m.Tuple,
 ) -> m.NotIsSubType | None:
-    origin_a = a.t if isinstance(a, m.ClassSpecialized) else a
-    origin_b = b.t if isinstance(b, m.ClassSpecialized) else b
+    origin_a = a.t if isinstance(a, m.Specialized) else a
+    origin_b = b.t if isinstance(b, m.Specialized) else b
     if origin_a == origin_b:
-        if not isinstance(a, m.ClassSpecialized) or not isinstance(b, m.ClassSpecialized):
+        if not isinstance(a, m.Specialized) or not isinstance(b, m.Specialized):
             return None  # not generic
 
-        variances = variance.infer_variances(r, a.t)
-        if len(variances) != len(a.bound):
-            return m.NotIsSubTypeError(a, b, "{a} has wrong number of args")
-        if len(variances) != len(b.bound):
-            return m.NotIsSubTypeError(a, b, "{b} has wrong number of args")
-
+        type_vars = r.get(a.t).type_vars
+        a_bound = align.align_type_vars(type_vars, a.bound)
+        b_bound = align.align_type_vars(type_vars, b.bound)
         because = list[m.NotIsSubType | None]()
-        for variance_, u, v in zip(variances, a.bound, b.bound, strict=True):
+        for variance_, u, v in zip(variance.infer_variances(r, a.t), a_bound, b_bound, strict=True):
             if variance_ is m.Variance.INVARIANT:
                 because.append(_issame(r, u, v))
             elif variance_ is m.Variance.COVARIANT:
-                because.append(_issubtype(r, u, v))
+                because.append(issubtype(r, u, v))
             elif variance_ is m.Variance.CONTRAVARIANT:
-                because.append(_issubtype(r, v, u))
+                because.append(issubtype(r, v, u))
             else:
                 typing.assert_never(variance_)
         return _all(a, b, "{a} is not a subtype of {b}", because)
@@ -327,12 +334,8 @@ def issubtype_class(
     if origin_a == constants.FLOAT and origin_b in {constants.COMPLEX}:
         return None
 
-    if isinstance(a, m.ClassName):
-        bases = r.get(a).bases
-    else:
-        bases = specialize.specialize(r, a).bases
-
-    return _any(a, b, "{a} is not a subtype of {b}", (_issubtype(r, base, b) for base in bases))
+    bases = specialize.specialize(r, a).bases
+    return _any(a, b, "{a} is not a subtype of {b}", (issubtype(r, base, b) for base in bases))
 
 
 def issubtype_callable(
@@ -340,26 +343,44 @@ def issubtype_callable(
     a: m.Callable,
     b: m.Callable,
 ) -> m.NotIsSubType | None:
+    if b.overloads:  # Note: we only explicitly check these with `overloads.check(...)`
+        results = (
+            _wrap_result(f"overload - {y!r}", issubtype_callable(r, a, y))  #
+            for y in b.overloads
+        )
+        return _all(a, b, "{a} is not a subtype of every overload of {b}", results)
+    if a.overloads:
+        results = (
+            r.solver.rollback_on_not_is_subtype(lambda: _wrap_result(f"overload - {y!r}", issubtype_callable(r, y, b)))
+            for y in a.overloads
+        )
+        return _any(a, b, "no overload of {a} is a subtype of {b}", results)
+
     if a.type_vars:
-        solved = solve.solve(r, a, lambda unsolved: issubtype_callable(r, unsolved, b))
+        solved = solve.solve(r, a, lambda r, unsolved: issubtype_callable(r, unsolved, b))
         if isinstance(solved, m.NotIsSubType):
             return m.NotIsSubType(a, b, "no specialization of {a} is a subtype of {b}", [solved])
         a = solved
 
-    returns_error = _issubtype(r, a.returns, b.returns)  # covariant
+    returns_error = issubtype(r, a.returns, b.returns)  # covariant
     if returns_error is not None:
         return m.NotIsSubType(a, b, "return type mismatch", [returns_error])
 
-    aligned = parameters.align_parameters(a, b)
-    if isinstance(aligned, m.NotIsSubType):
-        return m.NotIsSubType(a, b, "parameter alignment mismatch between {a} and {b}", [aligned])
+    pairs = align.align_params(r.solver, a.parameters, b.parameters)
+    if isinstance(pairs, m.NotIsSubType):
+        return m.NotIsSubType(a, b, "parameter alignment mismatch between {a} and {b}", [pairs])
+    return _all(a, b, "parameter type mismatches", (issubtype(r, u, v) for v, u in pairs))
 
-    return _all(
-        a,
-        b,
-        "parameter type mismatches",
-        (_issubtype(r, p_b.t, p_a.t) for p_a, p_b in aligned),  # contravariant
-    )
+
+def issubtype_params(
+    r: m.Registry,
+    a: m.Params | m.Concatenate,
+    b: m.Params | m.Concatenate,
+) -> m.NotIsSubType | None:
+    pairs = align.align_params(r.solver, b, a)
+    if isinstance(pairs, m.NotIsSubType):
+        return m.NotIsSubType(a, b, "parameter alignment mismatch between {a} and {b}", [pairs])
+    return _all(a, b, "parameter type mismatches", (issubtype(r, v, u) for u, v in pairs))
 
 
 def get_attr(r: m.Registry, t: m.GetAttr) -> m.MetaType:
@@ -388,13 +409,14 @@ def get_attr(r: m.Registry, t: m.GetAttr) -> m.MetaType:
         return f(constants.OBJECT)  # all that is known of what is not something is that it is an `object`
     if isinstance(u, m.Intersection):
         raise NotImplementedError()
+    if isinstance(u, m.Params | m.Concatenate):
+        raise NotImplementedError()  # FUTURE: `P.args` and `P.kwargs`
 
-    type_var = u.t if isinstance(u, m.Type) else u
-    if narrowed := _narrowed(type_var):  # is read from each one of them, where `Self` is still the type var
-        read = f(m.Union.make(*(m.walk(u, _swap(type_var, v)) for v in narrowed)))
-        return m.walk(read, lambda v: type_var if v in narrowed else v)
+    if (type_var := u.t if isinstance(u, m.Type) else u) and isinstance(type_var, m.TypeVar) and type_var.as_many:
+        read = f(m.Union.make(*(m.swap(u, type_var, v) for v in type_var.as_many)))
+        return m.swap(read, type_var.as_many, type_var)
 
-    if (field := concrete.concrete(r, u).attributes.get(t.attr)) is None:
+    if (field := concrete.concrete(r, u).get(t.attr)) is None:
         return m.Unknown(position=t.position)
     return field.t.with_position(t)
 
@@ -417,44 +439,25 @@ def _any(
     message: str,
     results: typing.Iterable[m.NotIsSubType | None],
 ) -> m.NotIsSubType | None:
-    results = _alternatives(results)  # deliberately doesn't short-circuit
-    because = [x for x in results if x is not None]
-    if len(because) == len(results):
-        return m.NotIsSubType(a, b, message, because)
-    return None
+    because = list[m.NotIsSubType]()
+    for x in results:
+        if x is None:
+            return None
+        because.append(x)
+
+    return m.NotIsSubType(a, b, message, because)
 
 
-def _alternatives(results: typing.Iterable[m.NotIsSubType | None]) -> list[m.NotIsSubType | None]:
-    if (bounds := solve.BOUNDS.get()) is None:
-        return list(results)
-
-    # Drop the bounds of the alternatives that fail.
-    out = list[m.NotIsSubType | None]()
-    start = len(bounds)
-    for result in results:
-        if result is not None:
-            del bounds[start:]
-        start = len(bounds)
-        out.append(result)
-    return out
+def _wrap_result(where: str, result: m.NotIsSubType | None) -> m.NotIsSubType | None:
+    if result is None:
+        return None
+    return dataclasses.replace(result, message=f"{where}: {result.message}")
 
 
 def _issame(r: m.Registry, a: m.MetaType, b: m.MetaType) -> m.NotIsSubType | None:
     if a == b:
         return None
-    return _all(a, b, "{a} is not the same type as {b}", (_issubtype(r, a, b), _issubtype(r, b, a)))
-
-
-# A type var with constraints is whichever one of them, which is what it is when it is bound by each one.
-# `concrete` is of one class, so `_issubtype` and `get_attr` get to each one before it
-def _narrowed(t: m.MetaType) -> list[m.TypeVar]:
-    if isinstance(t, m.TypeVar) and isinstance(t.bound, tuple):
-        return [dataclasses.replace(t, bound=constraint) for constraint in t.bound]
-    return []
-
-
-def _swap(old: m.MetaType, new: m.MetaType) -> typing.Callable[[m.MetaType | m.Named], m.MetaType | m.Named]:
-    return lambda u: new if u == old else u
+    return _all(a, b, "{a} is not the same type as {b}", (issubtype(r, a, b), issubtype(r, b, a)))
 
 
 def _simple_conversion(r: m.Registry, a: SimpleConversion) -> m.MetaType:
@@ -468,16 +471,3 @@ def _simple_conversion(r: m.Registry, a: SimpleConversion) -> m.MetaType:
         return constants.BOOL
     if isinstance(a, m.TypeGuard):
         return constants.BOOL
-
-
-_seen = contextvars.ContextVar[frozenset[tuple[m.MetaType, m.MetaType]]]("_seen", default=frozenset())
-
-
-@contextlib.contextmanager
-def _saw(a: m.MetaType, b: m.MetaType) -> typing.Generator[bool]:
-    equal_or_seen = a == b or (a, b) in _seen.get()
-    token = _seen.set(_seen.get() | {(a, b)})
-    try:
-        yield equal_or_seen
-    finally:
-        _seen.reset(token)

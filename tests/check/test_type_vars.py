@@ -1,6 +1,7 @@
 from __future__ import annotations
 from typing import Any, Callable, Never, Protocol, cast
-from slypy import check, metatypes as m
+from slypy import metatypes as m
+from slypy.check import subtype
 
 import pytest
 from slypy.typeshed import builtins
@@ -25,7 +26,7 @@ TBound = type_var("TBound", Box, Int)
 TConstrained = type_var("TConstrained", Box, (Int, Str))
 TBoundT = type_var("TBoundT", Box, T)
 # What `self` is inside of `class Box[T]`
-BoxT = m.ClassSpecialized(Box, (T,))
+BoxT = m.Specialized(Box, m.Tuple.make((T,)))
 
 
 @pytest.mark.parametrize(
@@ -37,8 +38,8 @@ BoxT = m.ClassSpecialized(Box, (T,))
         (Int, T, False),
         (m.Literal.make(1), T, False),
         (m.Type(Int), T, False),
-        (m.Tuple((Int,)), T, False),
-        (m.Callable(parameters=(), returns=Int), T, False),
+        (m.Tuple.make((Int,)), T, False),
+        (m.Callable(parameters=m.Params(), returns=Int), T, False),
         (m.Unknown(), T, False),
         # Being within the bound is not enough, as the type var could be any subtype of it
         (Int, TBound, False),
@@ -51,19 +52,19 @@ BoxT = m.ClassSpecialized(Box, (T,))
         (Int, m.Union.make(T, Int), True),
         (Int, m.Union.make(T, Str), False),
         # Nested
-        (m.Tuple(T), m.Tuple(T), True),
-        (m.Tuple(NeverType), m.Tuple(T), True),
-        (m.Tuple(Int), m.Tuple(T), False),
-        (m.Tuple((Int, T)), m.Tuple((Int, T)), True),
-        (m.Tuple((Int, Int)), m.Tuple((Int, T)), False),
-        (m.Callable(parameters=(), returns=T), m.Callable(parameters=(), returns=T), True),
-        (m.Callable(parameters=(), returns=Int), m.Callable(parameters=(), returns=T), False),
+        (m.Tuple.make((), T), m.Tuple.make((), T), True),
+        (m.Tuple.make((), NeverType), m.Tuple.make((), T), True),
+        (m.Tuple.make((), Int), m.Tuple.make((), T), False),
+        (m.Tuple.make((Int, T)), m.Tuple.make((Int, T)), True),
+        (m.Tuple.make((Int, Int)), m.Tuple.make((Int, T)), False),
+        (m.Callable(parameters=m.Params(), returns=T), m.Callable(parameters=m.Params(), returns=T), True),
+        (m.Callable(parameters=m.Params(), returns=Int), m.Callable(parameters=m.Params(), returns=T), False),
         # Attributes, as they are seen from inside of `class Box[T]`
         (m.GetAttr(BoxT, "t"), T, True),
         (T, m.GetAttr(BoxT, "t"), True),
         (m.GetAttr(BoxT, "x"), T, False),
         (Int, m.GetAttr(BoxT, "t"), False),
-        (m.GetAttr(m.ClassSpecialized(Box, (Int,)), "t"), T, False),
+        (m.GetAttr(m.Specialized(Box, m.Tuple.make((Int,))), "t"), T, False),
         # A type var as `a` could be any type within its bound, so it is a subtype of whatever its bound is
         (T, U, False),
         (T, Object, True),
@@ -71,7 +72,7 @@ BoxT = m.ClassSpecialized(Box, (T,))
         (T, m.Any(), True),
         (T, m.Unknown(), False),
         (T, m.Literal.make(1), False),
-        (T, m.Tuple((T,)), False),
+        (T, m.Tuple.make((T,)), False),
         (TBound, Int, True),
         (TBound, Object, True),
         (TBound, Bool, False),
@@ -97,10 +98,10 @@ BoxT = m.ClassSpecialized(Box, (T,))
         (m.Union.make(T, TBound), T, False),
         (m.Union.make(TBound, Bool), Int, True),
         # Nested
-        (m.Tuple((TBound,)), m.Tuple((Int,)), True),
-        (m.Tuple((T,)), m.Tuple((Int,)), False),
-        (m.Callable(parameters=(), returns=TBound), m.Callable(parameters=(), returns=Int), True),
-        (m.Callable(parameters=(), returns=T), m.Callable(parameters=(), returns=U), False),
+        (m.Tuple.make((TBound,)), m.Tuple.make((Int,)), True),
+        (m.Tuple.make((T,)), m.Tuple.make((Int,)), False),
+        (m.Callable(parameters=m.Params(), returns=TBound), m.Callable(parameters=m.Params(), returns=Int), True),
+        (m.Callable(parameters=m.Params(), returns=T), m.Callable(parameters=m.Params(), returns=U), False),
         (m.GetAttr(BoxT, "t"), Object, True),
         (m.GetAttr(BoxT, "t"), Int, False),
     ],
@@ -113,19 +114,19 @@ def test_issubtype_type_var(a: m.MetaType, b: m.MetaType, is_subtype: bool) -> N
     registry.add(Bool, m.Class(Bool, (), (Int,), ()))
     registry.add(Str, m.Class(Str, (), (Object,), ()))
     registry.add(Box, m.Class(Box, (T,), (), (m.Field("t", T), m.Field("x", Int))))
-    actual = check.issubtype(registry, a, b)
+    actual = subtype.issubtype(registry, a, b)
     assert (actual is None) == is_subtype, repr(actual)
 
 
 def test_issubtype_type_var_message() -> None:
-    actual = check.issubtype(m.Registry(), Int, T)
+    actual = subtype.issubtype(m.Registry(), Int, T)
     assert repr(actual) == "builtins->int is not a subtype of type var T@Box, which could be any type within its bound"
 
 
 def test_issubtype_type_var_a_message() -> None:
     registry = m.Registry()
     registry.add(Int, m.Class(Int, (), (), ()))
-    actual = check.issubtype(registry, TBound, m.Literal.make(1))
+    actual = subtype.issubtype(registry, TBound, m.Literal.make(1))
     assert repr(actual) == (
         "type var TBound@Box is not a subtype of Literal[1] because:\n"
         "  cannot compare non-literal builtins->int to literal Literal[1]"
@@ -324,6 +325,9 @@ def to_list[T](x: T) -> list[T]:
 def strip[T](x: T | str) -> T: ...  # type: ignore[empty-body]
 
 
+def strip_same[T](x: T | str, y: T) -> None: ...
+
+
 def call[T](f: Callable[[], T]) -> T:
     return f()
 
@@ -427,6 +431,9 @@ _solve_64: ProtocolMethod = cast(ConcreteGeneric, None)
 # A generic method is solved inside of whatever is solving for the type vars of what it is read from
 _solve_65: Callable[[], ProtocolPair] = make_pair
 _solve_66: Callable[[], ProtocolPairStr] = make_pair  # type: ignore[assignment]
+# A union that a type var is in still says what the type var has to be a supertype of
+_solve_67: Callable[[int, bool], None] = strip_same
+_solve_68: Callable[[int, str], None] = strip_same
 
 DISAGREE_JOIN = pytest.mark.xfail(
     reason="DISAGREE: mypy joins `int` and `str` to `object`, we solve `T` as `int | str`",
@@ -506,6 +513,8 @@ DISAGREE_NEVER = pytest.mark.xfail(
         (ConcreteGeneric, ProtocolMethod, True),
         (make_pair, Callable[[], ProtocolPair], True),
         (make_pair, Callable[[], ProtocolPairStr], False),
+        (strip_same, Callable[[int, bool], None], True),
+        (strip_same, Callable[[int, str], None], True),
         # The type vars of `a` are not the same type vars when they are in `b`
         (identity, identity, True),
         (identity, discard, False),
@@ -516,6 +525,13 @@ def test_issubtype_type_var_solve_e2e(a: object, b: object, expected: bool) -> N
     r, s = helpers.registry(builtins.int, builtins.str, builtins.bool, builtins.list, builtins.object)
     actual = helpers.issubtype(r, s, a, b)
     assert (actual is None) == expected, repr(actual)
+
+
+def test_issubtype_type_var_solve_again() -> None:
+    # Solving for `T` compares `int` to it, which comes to something else when it is not what is being solved for
+    r, s = helpers.registry(builtins.int, builtins.str, builtins.bool, builtins.object)
+    assert helpers.issubtype(r, s, strip_same, Callable[[str, int], None]) is None
+    assert helpers.issubtype(r, s, strip_same, Callable[[int, bool], None]) is None
 
 
 def test_issubtype_type_var_solve_message() -> None:
@@ -535,7 +551,7 @@ def test_issubtype_type_var_solve_own_type_var() -> None:
     # Inside of `def f[T](x: T) -> T`, `f` can be specialized with a type that mentions its own `T`
     f = m.FnName("f")
     t = type_var("T", f)
-    tuple_t = m.Tuple((t,))
+    tuple_t = m.Tuple.make((t,))
     registry = m.Registry()
     registry.add(Object, m.Class(Object, (), (), ()))
     registry.add(
@@ -543,17 +559,17 @@ def test_issubtype_type_var_solve_own_type_var() -> None:
         m.Callable(
             name=f,
             type_vars=(t,),
-            parameters=(m.Parameter(kind=m.ParameterKind.POSITIONAL_OR_KEYWORD, name="x", t=t),),
+            parameters=m.Params(either=(m.Param("x", t),)),
             returns=t,
         ),
     )
 
     def callable(parameter: m.MetaType, returns: m.MetaType) -> m.Callable:
         return m.Callable(
-            parameters=(m.Parameter(kind=m.ParameterKind.POSITIONAL_ONLY, name=None, t=parameter),),
+            parameters=m.Params(positional=(m.Param(None, parameter),)),
             returns=returns,
         )
 
-    assert check.issubtype(registry, f, callable(tuple_t, tuple_t)) is None
-    assert check.issubtype(registry, f, callable(tuple_t, t)) is not None
-    assert check.issubtype(registry, f, callable(t, tuple_t)) is not None
+    assert subtype.issubtype(registry, f, callable(tuple_t, tuple_t)) is None
+    assert subtype.issubtype(registry, f, callable(tuple_t, t)) is not None
+    assert subtype.issubtype(registry, f, callable(t, tuple_t)) is not None

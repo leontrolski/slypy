@@ -1,7 +1,7 @@
 """A `m.TypeAlias` (`type X = ...`) is the type that the registry has for it, which `_issubtype` looks up as it gets to it.
 
 That is so that an alias can mention itself. Comparing a recursive alias gets back to the comparison that it started
-with, which is taken to hold while it is in progress (see `_seen`), the same as for a recursive protocol.
+with, which is taken to hold while it is in progress (see `m.Pending`), the same as for a recursive protocol.
 
 An alias that is assigned (`X = int | str`) is not a `TypeAliasType` at runtime, only the type that was assigned.
 """

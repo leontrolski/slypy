@@ -1,4 +1,4 @@
-"""`align_parameters` pairs a positional-or-keyword parameter of `a` by position and by name, separately.
+"""`align_params` pairs a positional-or-keyword parameter of `a` by position and by name, separately.
 
 So it also has to check that a caller of `b` cannot fill it both ways at once, and that it accepts what `b` takes as
 `**kwargs`. These were found by fuzzing against brute force (every call that binds to `b` has to bind to `a`).

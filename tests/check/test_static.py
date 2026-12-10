@@ -1,4 +1,5 @@
-from slypy import check, metatypes as m
+from slypy import metatypes as m
+from slypy.check import subtype
 from tests import helpers
 import pytest
 
@@ -40,7 +41,7 @@ def test_issubtype(a: m.MetaType, b: m.MetaType, is_subtype: bool) -> None:
     registry.add(Str, m.Class(Str, (), (), ()))
     registry.add(A, m.Class(A, (), (), ()))
     registry.add(B, m.Class(B, (), (), ()))
-    actual = check.issubtype(registry, a, b)
+    actual = subtype.issubtype(registry, a, b)
     assert (actual is None) == is_subtype
 
 
@@ -62,5 +63,5 @@ SelfA = m.TypeVar("Self", 0, A, A, m.Variance.INVARIANT)
 def test_issubtype_self_var(a: m.MetaType, b: m.MetaType, is_subtype: bool) -> None:
     registry = m.Registry()
     registry.add(A, m.Class(A, (), (), ()))
-    actual = check.issubtype(registry, a, b)
+    actual = subtype.issubtype(registry, a, b)
     assert (actual is None) == is_subtype, repr(actual)

@@ -1,6 +1,7 @@
 from __future__ import annotations
 from typing import Any, Callable, Literal, Never, Protocol, cast
-from slypy import check, metatypes as m
+from slypy import metatypes as m
+from slypy.check import subtype
 
 import pytest
 from slypy.typeshed import builtins
@@ -158,5 +159,5 @@ def test_issubtype_object_e2e(a: m.MetaType, b: m.MetaType, expected: bool) -> N
 
 def test_issubtype_object_unknown() -> None:
     # `Unknown` is still not a subtype of anything
-    actual = check.issubtype(m.Registry(), m.Unknown(), m.ClassName("builtins->object"))
+    actual = subtype.issubtype(m.Registry(), m.Unknown(), m.ClassName("builtins->object"))
     assert repr(actual) == "Unknown is Unknown"

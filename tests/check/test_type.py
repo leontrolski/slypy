@@ -22,10 +22,10 @@ of an implementation of the protocol has to have, so `issubtype_protocol` leaves
 from __future__ import annotations
 import types
 from typing import Any, Callable, ClassVar, Literal, Protocol, Self, cast
-from slypy import check, metatypes as m, runtime
+from slypy import constants, metatypes as m, runtime
 
 import pytest
-from slypy.check import concrete
+from slypy.check import align, concrete, subtype
 from slypy.typeshed import builtins
 from tests import helpers
 
@@ -254,12 +254,12 @@ def test_type_any() -> None:
     r, s = helpers.registry(builtins.int)
     assert runtime.convert_and_add(r, s, type[Any]) == m.TypeAny()
     assert runtime.convert_and_add(r, s, type) == m.TypeAny()
-    assert concrete.as_callable(r, m.TypeAny()) == m.Callable(parameters=m.AnyParameters(), returns=m.Any())
+    assert concrete.as_callable(r, m.TypeAny()) == m.Callable(parameters=constants.ANY_PARAMS, returns=m.Any())
     assert helpers.issubtype_attr(r, s, type[Any], "anything", int) is None
     # `type[T]` where `T` is specialized with `Any`
     generic = runtime.convert_and_add(r, s, GenericType[Any])
-    assert isinstance(generic, m.ClassSpecialized)
-    assert concrete.concrete(r, generic).attributes["cls"].t == m.TypeAny()
+    assert isinstance(generic, m.Specialized)
+    assert concrete.concrete(r, generic)["cls"].t == m.TypeAny()
     assert helpers.issubtype_attr(r, s, GenericType[Any], "cls", type[ConcreteF]) is None
     # What the DISAGREE above is
     assert helpers.issubtype(r, s, type[Any], ProtocolF) is None
@@ -331,7 +331,7 @@ def test_type_protocol_unbound() -> None:
     r, s = helpers.registry()
     cls = runtime.convert_and_add(r, s, type[ProtocolSelf])
     assert isinstance(cls, m.Type)
-    ts = concrete.concrete(r, cls).attributes
+    ts = concrete.concrete(r, cls)
     assert {k: t.unbound for k, t in ts.items()} == {"clone": True, "make": False}
 
 
@@ -483,9 +483,8 @@ def test_issubtype_type_of_type_var(f: types.FunctionType, expected: bool) -> No
     # `return cls` is the type of the parameter being a subtype of what is returned
     r, s = helpers.registry(builtins.int, builtins.str, builtins.object, builtins.NoneType)
     fn = r.get(runtime.assert_name_fn(runtime.convert_and_add(r, s, f)))
-    assert isinstance(fn.parameters, tuple)
-    [cls] = fn.parameters
-    actual = check.issubtype(r, cls.t, fn.returns)
+    [cls] = align.params_named(fn.parameters).positionals
+    actual = subtype.issubtype(r, cls.t, fn.returns)
     assert (actual is None) == expected, repr(actual)
 
 
@@ -493,12 +492,12 @@ def test_type_of_type_var_init() -> None:
     # What the DISAGREE above is
     r, s = helpers.registry(builtins.int, builtins.NoneType)
     fn = r.get(runtime.assert_name_fn(runtime.convert_and_add(r, s, _type_var_11)))
-    assert isinstance(fn.parameters, tuple)
-    [cls] = fn.parameters
+    [cls] = align.params_named(fn.parameters).positionals
     [t] = fn.type_vars
+    assert isinstance(t, m.TypeVar)
     assert concrete.as_callable(r, cls.t) == m.Callable(
         name=m.FnName("tests.check.test_type->ConcreteInit.__init__"),
-        parameters=(m.Parameter(kind=m.ParameterKind.POSITIONAL_OR_KEYWORD, name="x", t=m.ClassName("builtins->int")),),
+        parameters=m.Params(either=(m.Param("x", m.ClassName("builtins->int")),)),
         returns=t,
     )
 
@@ -555,10 +554,9 @@ def _type_var_attr_8[T: (ConcreteInit, ConcreteInitSub)](cls: type[T]) -> Callab
 def test_issubtype_type_of_type_var_attributes(f: types.FunctionType, attr: str, expected: bool) -> None:
     r, s = helpers.registry(builtins.int, builtins.str, builtins.object, builtins.NoneType)
     fn = r.get(runtime.assert_name_fn(runtime.convert_and_add(r, s, f)))
-    assert isinstance(fn.parameters, tuple)
-    [cls] = fn.parameters
+    [cls] = align.params_named(fn.parameters).positionals
     assert isinstance(cls.t, m.Type)
-    actual = check.issubtype(r, m.GetAttr(cls.t, attr), fn.returns)
+    actual = subtype.issubtype(r, m.GetAttr(cls.t, attr), fn.returns)
     assert (actual is None) == expected, repr(actual)
 
 
@@ -744,18 +742,17 @@ def _type_allowed_attr_9(cls: type[Callable[[int], str]]) -> Callable[[int], str
 def test_issubtype_type_allowed_attributes(f: types.FunctionType, attr: str, expected: bool) -> None:
     r, s = helpers.registry(builtins.int, builtins.str, builtins.object, builtins.NoneType)
     fn = r.get(runtime.assert_name_fn(runtime.convert_and_add(r, s, f)))
-    assert isinstance(fn.parameters, tuple)
-    [cls] = fn.parameters
-    actual = check.issubtype(r, m.GetAttr(cls.t, attr), fn.returns)
+    [cls] = align.params_named(fn.parameters).positionals
+    actual = subtype.issubtype(r, m.GetAttr(cls.t, attr), fn.returns)
     assert (actual is None) == expected, repr(actual)
 
 
 def test_type_allowed() -> None:
     r, s = helpers.registry(builtins.int, builtins.str)
     int_, str_ = m.ClassName("builtins->int"), m.ClassName("builtins->str")
-    tuple_ = m.Tuple((int_, str_))
+    tuple_ = m.Tuple.make((int_, str_))
     callable_ = m.Callable(
-        parameters=(m.Parameter(kind=m.ParameterKind.POSITIONAL_ONLY, name=None, t=int_),),
+        parameters=m.Params(positional=(m.Param(None, int_),)),
         returns=str_,
     )
     alias = m.TypeAlias("tests.check.test_type->AliasIntOrStr")
@@ -776,14 +773,11 @@ def test_type_callable() -> None:
     r, s = helpers.registry(builtins.int, builtins.str)
     callable_ = runtime.convert_and_add(r, s, Callable[[int], str])
     cls = runtime.convert_and_add(r, s, type[Callable[[int], str]])
-    assert isinstance(callable_, m.Callable) and isinstance(callable_.parameters, tuple) and isinstance(cls, m.Type)
+    assert isinstance(callable_, m.Callable) and isinstance(cls, m.Type)
     assert concrete.as_callable(r, cls) is None
-    assert concrete.concrete(r, cls).attributes["__call__"] == concrete.ConcreteField(
+    assert concrete.concrete(r, cls)["__call__"] == concrete.ConcreteField(
         m.Callable(
-            parameters=(
-                m.Parameter(kind=m.ParameterKind.POSITIONAL_ONLY, name=None, t=callable_),
-                *callable_.parameters,
-            ),
+            parameters=align.prepend(callable_.parameters, callable_),
             returns=callable_.returns,
         ),
         readonly=True,
@@ -792,7 +786,7 @@ def test_type_callable() -> None:
     # There is nothing to bind when it can be called with anything
     cls_any = runtime.convert_and_add(r, s, type[Callable[..., str]])
     assert isinstance(cls_any, m.Type)
-    assert concrete.concrete(r, cls_any).attributes["__call__"].t == cls_any.t
+    assert concrete.concrete(r, cls_any)["__call__"].t == cls_any.t
 
 
 def test_type_alias() -> None:
@@ -812,7 +806,7 @@ def test_type_alias() -> None:
         concrete.concrete(r, alias_tag)
     # Nothing else can be in a `type[...]`, which is only known once the alias is looked up
     r.add(m.TypeAlias("tests->AliasLiteral"), m.Literal.make(1))
-    assert isinstance(check.issubtype(r, m.Type(m.TypeAlias("tests->AliasLiteral")), m.TypeAny()), m.NotIsSubType)
+    assert isinstance(subtype.issubtype(r, m.Type(m.TypeAlias("tests->AliasLiteral")), m.TypeAny()), m.NotIsSubType)
 
 
 def test_type_alias_recursive() -> None:
@@ -821,9 +815,11 @@ def test_type_alias_recursive() -> None:
     int_, str_, none = m.ClassName("builtins->int"), m.ClassName("builtins->str"), m.ClassName("builtins->NoneType")
     linked, linked_other = m.TypeAlias("tests->Linked"), m.TypeAlias("tests->LinkedOther")
     for alias in (linked, linked_other):  # type Linked = tuple[int, type[Linked] | None]
-        r.add(alias, m.Tuple((int_, m.Union.make(m.Type(alias), none))))
-    assert check.issubtype(r, m.Type(linked), m.Type(linked_other)) is None
-    assert check.issubtype(r, m.Type(m.Tuple((int_, none))), m.Type(linked)) is None
-    assert check.issubtype(r, m.Type(m.Tuple((int_, m.Type(m.Tuple((int_, none)))))), m.Type(linked)) is None
-    assert check.issubtype(r, m.Type(m.Tuple((str_, none))), m.Type(linked)) is not None
-    assert check.issubtype(r, m.Type(m.Tuple((int_, m.Tuple((int_, none))))), m.Type(linked)) is not None
+        r.add(alias, m.Tuple.make((int_, m.Union.make(m.Type(alias), none))))
+    assert subtype.issubtype(r, m.Type(linked), m.Type(linked_other)) is None
+    assert subtype.issubtype(r, m.Type(m.Tuple.make((int_, none))), m.Type(linked)) is None
+    assert (
+        subtype.issubtype(r, m.Type(m.Tuple.make((int_, m.Type(m.Tuple.make((int_, none)))))), m.Type(linked)) is None
+    )
+    assert subtype.issubtype(r, m.Type(m.Tuple.make((str_, none))), m.Type(linked)) is not None
+    assert subtype.issubtype(r, m.Type(m.Tuple.make((int_, m.Tuple.make((int_, none))))), m.Type(linked)) is not None

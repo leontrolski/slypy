@@ -11,7 +11,8 @@ import enum
 from typing import Literal, Protocol, cast
 
 import pytest
-from slypy import check, metatypes as m, runtime
+from slypy import metatypes as m, runtime
+from slypy.check import subtype
 from slypy.typeshed import builtins
 from tests import helpers
 
@@ -179,5 +180,5 @@ _enum_member_5: ProtocolRed = cast(Shape, None)  # type: ignore[assignment]
 def test_issubtype_enum_members(a: object, b: object, expected: bool) -> None:
     r, s = helpers.registry(builtins.int, builtins.object, Color)
     a_meta = a if isinstance(a, m.GetAttr) else runtime.convert_and_add(r, s, a)
-    actual = check.issubtype(r, a_meta, runtime.convert_and_add(r, s, b))
+    actual = subtype.issubtype(r, a_meta, runtime.convert_and_add(r, s, b))
     assert (actual is None) == expected, repr(actual)

@@ -18,6 +18,7 @@ from typing import Any, Callable, Protocol, Self, cast
 
 import pytest
 from slypy import metatypes as m, runtime
+from slypy.check import align
 from slypy.check.subtype import get_attr
 from slypy.typeshed import builtins
 from tests import helpers
@@ -313,11 +314,11 @@ def test_bound_self() -> None:
     r, s = helpers.registry(builtins.int, builtins.str)
     box_int = runtime.convert_and_add(r, s, Box[int])
     box_box_int = runtime.convert_and_add(r, s, Box[Box[int]])
-    assert isinstance(box_int, m.ClassSpecialized) and isinstance(box_box_int, m.ClassSpecialized)
+    assert isinstance(box_int, m.Specialized) and isinstance(box_box_int, m.Specialized)
     # The type vars that `self` is annotated with are solved when the method is read
     assert get_attr(r, m.GetAttr(box_box_int, "flatten")) == m.Callable(
         name=m.FnName("tests.check.test_explicit_self->Box.flatten"),
-        parameters=(),
+        parameters=m.Params(),
         returns=box_int,
     )
     # A method that cannot be read is not there
@@ -470,15 +471,17 @@ def test_bound_method_stays_generic() -> None:
     circle = runtime.assert_name_class(runtime.convert_and_add(r, s, Circle))
     fn = m.FnName("tests.check.test_explicit_self->Shape.pair")
     [_, t] = r.get(fn).type_vars
+    assert isinstance(t, m.TypeVar)
     assert get_attr(r, m.GetAttr(circle, "pair")) == m.Callable(
         name=fn,
         type_vars=(t,),
-        parameters=(m.Parameter(kind=m.ParameterKind.POSITIONAL_OR_KEYWORD, name="x", t=t),),
-        returns=m.Tuple((circle, t)),
+        parameters=m.Params(either=(m.Param("x", t),)),
+        returns=m.Tuple.make((circle, t)),
     )
     # A type var that is bound by the one of `self` is bound by whatever the method is read from
     same = get_attr(r, m.GetAttr(circle, "same"))
-    assert isinstance(same, m.Callable) and isinstance(same.parameters, tuple)
-    [t], [x] = same.type_vars, same.parameters
+    assert isinstance(same, m.Callable)
+    [t], [x] = same.type_vars, align.params_named(same.parameters).positionals
+    assert isinstance(t, m.TypeVar)
     assert x.t == t
     assert t.bound == circle

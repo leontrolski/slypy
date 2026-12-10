@@ -163,7 +163,7 @@ def test_solve_default() -> None:
     # Nothing is known of either type var, which is only seen in what calling `defaults()` returns
     r, s = helpers.registry(builtins.int, builtins.list, builtins.object)
     fn = r.get(runtime.assert_name_fn(runtime.convert_and_add(r, s, defaults)))
-    solved = solve.solve(r, fn, lambda unsolved: None)
+    solved = solve.solve(r, fn, lambda r, unsolved: None)
     assert isinstance(solved, m.Callable)
     assert solved.returns == runtime.convert_and_add(r, s, tuple[int, list[int]])
 
@@ -173,11 +173,12 @@ def test_convert_default() -> None:
     int_, list_ = m.ClassName("builtins->int"), m.ClassName("builtins->list")
     name = runtime.assert_name_class(runtime.convert_and_add(r, s, DefaultNested))
     t, u = r.get(name).type_vars
-    assert (t.default, u.default) == (None, m.ClassSpecialized(list_, (t,)))
+    assert isinstance(t, m.TypeVar)
+    assert (t.default, u.default) == (None, m.Specialized(list_, m.Tuple.make((t,))))
     # What Python fills in is that default as it is, a `list[T]` rather than a `list[int]`
     [_, filled] = get_args(DefaultNested[int])
     assert get_args(filled) == DefaultNested.__type_params__[:1]
-    assert runtime.convert_and_add(r, s, DefaultNested[int]) == m.ClassSpecialized(name, (int_,))
-    assert runtime.convert_and_add(r, s, DefaultNested[int, list[int]]) == m.ClassSpecialized(
-        name, (int_, m.ClassSpecialized(list_, (int_,)))
+    assert runtime.convert_and_add(r, s, DefaultNested[int]) == m.Specialized(name, m.Tuple.make((int_,)))
+    assert runtime.convert_and_add(r, s, DefaultNested[int, list[int]]) == m.Specialized(
+        name, m.Tuple.make((int_, m.Specialized(list_, m.Tuple.make((int_,)))))
     )

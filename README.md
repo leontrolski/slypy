@@ -24,6 +24,7 @@ Example: write a [compiled subset-of-Python lang](https://github.com/spylang/spy
 ## Runtime
 
 Example: write a [Pydantic](https://pydantic.dev/)-like thing.
+Example: write a [django-template-typer](https://github.com/leontrolski/django-template-typer)-like thing.
 
 ## Typechecktime
 
@@ -53,33 +54,28 @@ Or in a traditional manner:
 python-source -[frypy]-> (mypy.metatypes + frypy.ast) -[slypy]-> slypy.NotIsSubType -> type-error-messages
 ```
 
-# Notes
-
-- `Any` is distinct from `Unknown` - see `ty` docs.
-
 # TODO
 
 - Can these just be plugin-y things?
     - `dataclass_transform` + `dataclass.field(...)` - see lazydataclasses. Test this by comparing to runtime.
-    - `TypedDict` + `Required` + `NotRequired` + `ReadOnly`
     - `NamedTuple`
-- Strip `Annotated` in `runtime.py`
-- Start adding extra types related to type checking
-    - `AlwaysTruthy` or whatever ty has + splitting for bools
-    - calling things functions
-    - list comprehensions
-    - etc
-- Should `concrete()` be lazier in some way? probably OK given the caching is a layer higher.
+    - `functools.partial`
+- Are there any really quick performance wins (`slots`? quicker `is_instance`?)?
+    - Should `concrete()` be lazier in some way? probably OK given the caching is a layer higher.
+- `self` as the first of `*args: *Ts`
 - Think about registry caching.
 - Put everything in `slypy`
     - Move everything into `/runtime/`
     - Move tests into `tests/runtime/`
     - Move `frypy` into `/typechecktime/`
     - Rename from `slypy` to ???
-- Start on typchecktime
+- Start on typechecktime
 - See https://github.com/python/typing/tree/main/conformance and markdown tests from `ty`
-- Document the model.
+- Document the model and the public functions.
+- Switch to a real typeshed.
+- Convert the tests such that they all operate at a high level, no dependency on the internals.
 - 3.15
+    - `TypeVarTuple` has its own bound, variance, default
     - `disjoint_base`
     - `TypeForm`
 - Some decorator to mark a type as existing eg. in the `__all__` of a parent module. To allow types to get moved around within modules.
